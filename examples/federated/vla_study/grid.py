@@ -5,7 +5,8 @@ Settings are environment variables. The defaults reproduce the planned study:
   ROUNDS=200 LOCAL_STEPS=250 NUM_CLIENTS=5 BATCH_SIZE=64 SAVE_EVERY=20
   SEEDS="1000 2000 3000" PARTITION_SEEDS="1 2 3"     (paired: seed 1000 uses partition seed 1, ...)
   BENCHMARKS="libero_object libero_goal libero_spatial metaworld_mt10"
-  RUN_FEDERATED=1 RUN_CENTRALIZED=1                                (switches)
+  TASKS=                       (empty: every task; else task keys, e.g. "libero_object_3 libero_object_7")
+  RUN_FEDERATED=1 RUN_CENTRALIZED=1          (arm switches: 1/0, on/off; not part of run names)
   CLIENT_WEIGHTING=uniform CLIENT_OPT_STATE=reset NUM_WORKERS=3 CEN_NUM_WORKERS=12
   DEVICE=cuda MIXED_PRECISION=bf16
   EVAL_EPISODES=10 EVAL_SEED=1000 EVAL_DEVICE=cuda
@@ -18,12 +19,21 @@ Run identity (no timestamps, so rerunning a command finds and continues the same
   $STUDY_ROOT/studies/<bench>_smolvla_lora_pooled_r<R>x<L>x<K>_bs<B>[_TAG]/
       cen-lora-s<seed>/          (one per seed: the reference for every partition)
   $STUDY_ROOT/baselines/<bench>_smolvla/   (the untrained pretrained model, evaluated once)
+  $STUDY_ROOT/prep/<benchmark>/            (task map and partition checks)
+
+TASKS restricts every benchmark it names to those tasks (benchmarks it does not name keep all ten),
+for training, partitioning and evaluation alike. A restricted benchmark is its own study: <bench>
+above becomes e.g. `libobject-t3+7` (LIBERO task ids) or `mt10-reach+push`, and its prep directory
+`prep/libero_object-t3+7`. A partition needs enough tasks: task-disjoint at least NUM_CLIENTS,
+shared-core more than SHARED_CORE_TASKS. Phase 1 trains IID instead of task-disjoint when there are
+too few tasks; partitions that cannot be drawn are left out (`study.py plan` says which and why).
 """
 
+import hashlib
 import json
 import os
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -34,11 +44,14 @@ from lerobot.federated.tasks import BENCHMARKS, BenchmarkSpec  # noqa: E402
 POLICY = vla_study.POLICY
 MODE = vla_study.MODE
 
+# Tasks split across every client by the shared-core partition (the others go to one client each).
+SHARED_CORE_TASKS = 5
+
 # Partition name -> (partition.strategy, extra flags).
 PARTITIONS = {
     "taskdisjoint": ("task", []),
     "iid": ("iid", []),
-    "sharedcore": ("shared_core", ["--partition.num_shared_tasks=5"]),
+    "sharedcore": ("shared_core", [f"--partition.num_shared_tasks={SHARED_CORE_TASKS}"]),
 }
 PHASE_PARTITIONS = {1: ("taskdisjoint",), 2: ("iid", "sharedcore")}
 
@@ -56,11 +69,21 @@ def _env(name: str, default: str) -> str:
 
 
 def _flag(name: str, default: str = "1") -> bool:
-    return _env(name, default) not in ("0", "false", "no", "")
+    value = _env(name, default).strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name}={value!r}: use 1/0 (or true/false, yes/no, on/off)")
 
 
 def _ints(name: str, default: str) -> tuple[int, ...]:
     return tuple(int(x) for x in _env(name, default).split())
+
+
+def _words(name: str, default: str = "") -> tuple[str, ...]:
+    """A space- or comma-separated list, without repeats."""
+    return tuple(dict.fromkeys(_env(name, default).replace(",", " ").split()))
 
 
 @dataclass(frozen=True)
@@ -74,6 +97,7 @@ class Settings:
     seeds: tuple[int, ...]
     partition_seeds: tuple[int, ...]
     benchmarks: tuple[str, ...]
+    tasks: tuple[str, ...]
     run_federated: bool
     run_centralized: bool
     client_weighting: str
@@ -101,7 +125,8 @@ class Settings:
             save_every=int(_env("SAVE_EVERY", "20")),
             seeds=_ints("SEEDS", "1000 2000 3000"),
             partition_seeds=_ints("PARTITION_SEEDS", "1 2 3"),
-            benchmarks=tuple(_env("BENCHMARKS", " ".join(BENCHMARKS)).split()),
+            benchmarks=_words("BENCHMARKS", " ".join(BENCHMARKS)),
+            tasks=_words("TASKS"),
             run_federated=_flag("RUN_FEDERATED"),
             run_centralized=_flag("RUN_CENTRALIZED"),
             client_weighting=_env("CLIENT_WEIGHTING", "uniform"),
@@ -122,6 +147,8 @@ class Settings:
         return s
 
     def check(self) -> None:
+        if not (self.run_federated or self.run_centralized):
+            raise ValueError("RUN_FEDERATED and RUN_CENTRALIZED are both off: no run to train.")
         if len(self.seeds) != len(self.partition_seeds):
             raise ValueError(
                 f"SEEDS {self.seeds} and PARTITION_SEEDS {self.partition_seeds} must pair up one to one."
@@ -129,12 +156,29 @@ class Settings:
         unknown = [b for b in self.benchmarks if b not in BENCHMARKS]
         if unknown:
             raise ValueError(f"Unknown BENCHMARKS {unknown}; choose from {list(BENCHMARKS)}")
+        known = {key for b in self.benchmarks for key in BENCHMARKS[b].task_keys}
+        stray = [key for key in self.tasks if key not in known]
+        if stray:
+            raise ValueError(
+                f"TASKS {stray} are not tasks of BENCHMARKS {list(self.benchmarks)}. Task keys: "
+                + "; ".join(f"{b}: {', '.join(BENCHMARKS[b].task_keys)}" for b in self.benchmarks)
+            )
         if self.client_opt_state not in ("reset", "keep"):
             raise ValueError("CLIENT_OPT_STATE must be reset or keep")
         if self.rounds % self.save_every:
             raise ValueError(
                 "ROUNDS must be a multiple of SAVE_EVERY so the final round is on the checkpoint grid"
             )
+
+    def bench_tasks(self, bench: str) -> tuple[str, ...]:
+        """The tasks of `bench` this study trains and evaluates, in the benchmark's order."""
+        keys = BENCHMARKS[bench].task_keys
+        return tuple(k for k in keys if k in self.tasks) or keys
+
+    def task_subset(self, bench: str) -> tuple[str, ...]:
+        """`bench_tasks`, or () when that is the whole benchmark."""
+        keys = self.bench_tasks(bench)
+        return () if keys == BENCHMARKS[bench].task_keys else keys
 
     def as_env(self) -> dict[str, str]:
         out = {}
@@ -161,12 +205,8 @@ class RunSpec:
     def mode(self) -> str:
         return MODE
 
-    @property
-    def benchmark(self) -> BenchmarkSpec:
-        return BENCHMARKS[self.bench]
-
     def study_id(self, s: Settings) -> str:
-        head = f"{self.benchmark.short}_{POLICY}_{self.mode}"
+        head = f"{bench_label(s, self.bench)}_{POLICY}_{self.mode}"
         if self.arm == "federated":
             name = (
                 f"{head}_{self.partition}_{s.num_clients}c_r{s.rounds}_ls{s.local_steps}_bs{s.batch_size}"
@@ -199,16 +239,75 @@ class RunSpec:
     def label(self) -> str:
         return f"{self.mode}/{self.bench}/{self.run_id()}"
 
-    def to_json(self) -> dict:
-        return {**asdict(self), "policy": POLICY, "mode": MODE}
+    def to_json(self, s: Settings) -> dict:
+        return {**asdict(self), "policy": POLICY, "mode": MODE, **task_fields(s, self.bench)}
+
+
+def task_slug(s: Settings, bench: str) -> str:
+    """'' for the whole benchmark; else a short name of the task subset (`t3+7`, `reach+push`)."""
+    keys = s.task_subset(bench)
+    if not keys:
+        return ""
+    if BENCHMARKS[bench].env_type == "libero":
+        slug = "t" + "+".join(k.rsplit("_", 1)[1] for k in keys)
+    else:
+        slug = "+".join(k.removesuffix("-v3") for k in keys)
+    if len(slug) > 32:
+        slug = f"{len(keys)}tasks-{hashlib.sha1(' '.join(keys).encode()).hexdigest()[:8]}"
+    return slug
+
+
+def bench_label(s: Settings, bench: str) -> str:
+    """The benchmark's short name in study and baseline names, with its task subset if any."""
+    slug = task_slug(s, bench)
+    return BENCHMARKS[bench].short + (f"-{slug}" if slug else "")
+
+
+def bench_spec(s: Settings, bench: str) -> BenchmarkSpec:
+    """The benchmark, restricted to the study's tasks."""
+    return replace(BENCHMARKS[bench], task_keys=s.bench_tasks(bench))
+
+
+def task_fields(s: Settings, bench: str) -> dict:
+    """What run.json records about the task subset: `tasks` (the keys) and `task_set` (its slug)."""
+    return {"tasks": list(s.bench_tasks(bench)), "task_set": task_slug(s, bench) or "all"}
+
+
+def partition_problem(s: Settings, bench: str, partition: str) -> str | None:
+    """Why `partition` cannot be drawn over this study's tasks of `bench`, or None if it can."""
+    n = len(s.bench_tasks(bench))
+    if partition == "taskdisjoint" and n < s.num_clients:
+        return f"task-disjoint needs at least NUM_CLIENTS={s.num_clients} tasks, {bench} has {n}"
+    if partition == "sharedcore" and n <= SHARED_CORE_TASKS:
+        return (
+            f"shared-core splits {SHARED_CORE_TASKS} tasks across all clients and needs more besides, "
+            f"{bench} has {n}"
+        )
+    return None
+
+
+def phase_partitions(phase: int, s: Settings, bench: str) -> tuple[str, ...]:
+    """The federated partitions of one phase that this benchmark's tasks allow.
+
+    Phase 1's task-disjoint run becomes IID when there are too few tasks to give each client its
+    own; Phase 2's IID run is then the same run (its name says `iid`), and is found complete.
+    """
+    out = []
+    for partition in PHASE_PARTITIONS[phase]:
+        if partition_problem(s, bench, partition) is None:
+            out.append(partition)
+        elif phase == 1 and partition == "taskdisjoint":
+            out.append("iid")
+    return tuple(out)
 
 
 def baseline_dir(s: Settings, bench: str) -> Path:
-    return s.study_root / "baselines" / f"{BENCHMARKS[bench].short}_{POLICY}"
+    return s.study_root / "baselines" / f"{bench_label(s, bench)}_{POLICY}"
 
 
 def prep_dir(s: Settings, bench: str) -> Path:
-    return s.study_root / "prep" / bench
+    slug = task_slug(s, bench)
+    return s.study_root / "prep" / (f"{bench}-{slug}" if slug else bench)
 
 
 def task_map_path(s: Settings, bench: str) -> Path:
@@ -224,12 +323,13 @@ def benchmark_episodes(s: Settings, bench: str) -> list[int]:
 
 def runs_for(phase: int, s: Settings) -> list[RunSpec]:
     """Runs of one phase, in the order that finishes complete comparisons first:
-    for each seed, for each benchmark, the federated run(s), then the centralized reference."""
+    for each seed, for each benchmark, the federated run(s), then the centralized reference.
+    Partitions this study's tasks cannot be drawn with are left out (see `phase_partitions`)."""
     runs = []
     for seed, partition_seed in zip(s.seeds, s.partition_seeds, strict=True):
         for bench in s.benchmarks:
             if s.run_federated:
-                for partition in PHASE_PARTITIONS[phase]:
+                for partition in phase_partitions(phase, s, bench):
                     runs.append(RunSpec(bench, "federated", partition, seed, partition_seed))
             if s.run_centralized and phase == 1:
                 runs.append(RunSpec(bench, "centralized", None, seed, None))

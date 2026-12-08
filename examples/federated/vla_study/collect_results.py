@@ -10,6 +10,9 @@ Writes, under STUDY_ROOT (default outputs/vla_study):
   checkpoint_lrs.csv   the learning rate at every checkpoint, both arms
   missing.txt          runs without results yet, failed runs, unreadable files
 
+`task_set` is "all" for runs over the whole benchmark, else the slug of the TASKS subset the run
+trained on (e.g. `t3` for libero_object_3): compare rows only within one task set.
+
 Missing, running and failed runs are reported, never fatal. Centralized runs are the pooled
 reference for every partition; they appear once per seed with partition_type "pooled". The
 untrained models appear with arm "pretrained" at round 0.
@@ -22,6 +25,7 @@ from pathlib import Path
 
 RESULT_COLUMNS = [
     "benchmark",
+    "task_set",
     "policy",
     "mode",
     "partition_type",
@@ -80,6 +84,7 @@ def _run_rows(run_dir: Path, root: Path, problems: list[str], protocols: set) ->
             rows.append(
                 {
                     "benchmark": run.get("bench", ""),
+                    "task_set": run.get("task_set", "all"),
                     "policy": run.get("policy", ""),
                     "mode": run.get("mode", ""),
                     "partition_type": "pooled" if arm == "centralized" else (run.get("partition") or ""),
@@ -122,15 +127,21 @@ def _run_rows(run_dir: Path, root: Path, problems: list[str], protocols: set) ->
     return rows
 
 
-def _copy_csv(src: Path, extra: dict, writer_holder: dict, out: Path) -> None:
+def _read_csv(src: Path, extra: dict) -> list[dict]:
     with src.open() as f:
-        for row in csv.DictReader(f):
-            row = {**extra, **row}
-            if "writer" not in writer_holder:
-                writer_holder["file"] = out.open("w", newline="")
-                writer_holder["writer"] = csv.DictWriter(writer_holder["file"], fieldnames=list(row))
-                writer_holder["writer"].writeheader()
-            writer_holder["writer"].writerow(row)
+        return [{**extra, **row} for row in csv.DictReader(f)]
+
+
+def _write_csv(rows: list[dict], out: Path) -> None:
+    """Rows whose columns differ (federated checkpoints.csv counts rounds, centralized steps):
+    the header is every column seen, in order of appearance, and a row leaves the others empty."""
+    if not rows:
+        return
+    fieldnames = list(dict.fromkeys(key for row in rows for key in row))
+    with out.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames, restval="")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def collect(root: Path) -> int:
@@ -156,7 +167,8 @@ def collect(root: Path) -> int:
         writer.writerows(rows)
     tmp.replace(root / "results.csv")
 
-    losses, lrs = {}, {}
+    losses: list[dict] = []
+    lrs: list[dict] = []
     for run_dir in run_dirs:
         run_path = run_dir / "run.json"
         try:
@@ -167,19 +179,17 @@ def collect(root: Path) -> int:
             k: run.get(k, "")
             for k in ("bench", "policy", "mode", "arm", "partition", "seed", "partition_seed")
         }
+        identity["task_set"] = run.get("task_set", "all")
         identity["run"] = str(run_dir.relative_to(root))
         try:
             if (run_dir / "train" / "client_losses.csv").exists():
-                _copy_csv(
-                    run_dir / "train" / "client_losses.csv", identity, losses, root / "client_losses.csv"
-                )
+                losses += _read_csv(run_dir / "train" / "client_losses.csv", identity)
             if (run_dir / "train" / "checkpoints.csv").exists():
-                _copy_csv(run_dir / "train" / "checkpoints.csv", identity, lrs, root / "checkpoint_lrs.csv")
+                lrs += _read_csv(run_dir / "train" / "checkpoints.csv", identity)
         except (OSError, csv.Error) as err:
             problems.append(f"{run_dir}: could not read its CSV logs: {err}")
-    for holder in (losses, lrs):
-        if "file" in holder:
-            holder["file"].close()
+    _write_csv(losses, root / "client_losses.csv")
+    _write_csv(lrs, root / "checkpoint_lrs.csv")
 
     (root / "missing.txt").write_text("\n".join(problems) + ("\n" if problems else ""))
     print(f"{len(rows)} result rows from {len(run_dirs)} runs -> {root / 'results.csv'}")

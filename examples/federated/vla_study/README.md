@@ -34,7 +34,8 @@ are the planned study:
 | `SAVE_EVERY` | 20 | checkpoint (and evaluation) interval in rounds |
 | `SEEDS`, `PARTITION_SEEDS` | `1000 2000 3000`, `1 2 3` | paired one to one |
 | `BENCHMARKS` | all four | `libero_object libero_goal libero_spatial metaworld_mt10` |
-| `RUN_FEDERATED`, `RUN_CENTRALIZED` | 1, 1 | which arms |
+| `TASKS` | empty (every task) | train and evaluate only these tasks, e.g. `libero_object_3` (see [Task subsets](#task-subsets)) |
+| `RUN_FEDERATED`, `RUN_CENTRALIZED` | 1, 1 | which arms to train: `1`/`0` (or `on`/`off`); switching one off leaves run names unchanged, so the arms can run on different machines |
 | `NUM_WORKERS` | 3 | data-loader workers per client (5 clients: 15 processes) |
 | `CEN_NUM_WORKERS` | 12 | data-loader workers of the centralized arm |
 | `CLIENT_WEIGHTING`, `CLIENT_OPT_STATE` | `uniform`, `reset` | |
@@ -144,7 +145,7 @@ Each study folder also holds `study.env` (every setting and the git commit).
 python $S/study.py aggregate
 ```
 
-It writes `$STUDY_ROOT/results.csv` with these columns: benchmark, policy, mode, partition type,
+It writes `$STUDY_ROOT/results.csv` with these columns: benchmark, task set, policy, mode, partition type,
 seed, partition seed, arm, round, task, clients holding the task, task share at each client,
 success rate, episodes. It also writes `client_losses.csv`, `checkpoint_lrs.csv` and
 `missing.txt` (runs still training or not yet evaluated). Round 200 is the headline result; the
@@ -160,6 +161,34 @@ Phase 2 is federated only: the centralized runs of Phase 1 are the reference for
 - **IID:** each client gets a random, equal share (within one episode) of every task's episodes.
 - **Shared-core:** the partition seed picks 5 tasks that are split equally across all clients;
   each of the other 5 tasks goes whole to one client.
+
+## Task subsets
+
+`TASKS` restricts a study to some tasks, for both arms, the partitions, the baseline and every
+evaluation:
+
+```bash
+TASKS=libero_object_3 BENCHMARKS=libero_object python $S/study.py plan     # check first
+TASKS=libero_object_3 BENCHMARKS=libero_object python $S/study.py run
+TASKS="libero_object_3 libero_object_7" BENCHMARKS=libero_object python $S/study.py run
+```
+
+- **Task keys:** `libero_<suite>_<id>` with id 0-9 for LIBERO (`prep/<benchmark>/tasks.tsv` lists
+  them with their instructions), the Meta-World names for MT10 (`reach-v3`). Spaces or commas
+  separate them. A key that is not a task of `BENCHMARKS` is refused; a benchmark with none of its
+  tasks in `TASKS` keeps all ten.
+- **Its own study:** the subset is part of the study's name, so it never mixes with the full
+  study: `studies/libobject-t3+7_smolvla_lora_.../`, `prep/libero_object-t3+7/`,
+  `baselines/libobject-t3+7_smolvla/` (`mt10-reach+push` for Meta-World). Everything else works
+  as above: resuming, `eval`, `status`, `aggregate` (the `task_set` column of `results.csv` is
+  `t3+7` for these runs and `all` for full runs). Keep `TASKS` set for every command of the study,
+  as with the other settings: `study.py` finds runs by their settings.
+- **Partitions:** task-disjoint needs at least `NUM_CLIENTS` tasks, and shared-core more than 5.
+  With fewer, Phase 1 splits the episodes IID instead (`fed-lora-iid-...`), and Phase 2 has
+  nothing left to add. `plan` says which partitions are left out and why.
+- **Training length:** `ROUNDS` and `LOCAL_STEPS` are not scaled down: one task (about 46
+  episodes) gets the same number of steps as ten. Lower `ROUNDS` (a multiple of `SAVE_EVERY`) for
+  a shorter run.
 
 ## Disk
 

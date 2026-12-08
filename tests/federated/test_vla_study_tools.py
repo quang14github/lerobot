@@ -16,6 +16,7 @@
 """The study tooling in examples/federated/vla_study: grid order, trainer commands, aggregation."""
 
 import csv
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -39,6 +40,7 @@ def settings(tmp_path, monkeypatch):
         "BENCHMARKS",
         "RUN_FEDERATED",
         "RUN_CENTRALIZED",
+        "TASKS",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("STUDY_ROOT", str(tmp_path / "study"))
@@ -63,6 +65,91 @@ def test_runs_finish_complete_comparisons_first(settings):
     phase2 = [r.run_id() for r in grid.runs_for(2, settings)]
     assert phase2[:2] == ["fed-lora-iid-s1000-p1", "fed-lora-sharedcore-s1000-p1"]
     assert not any(r.startswith("cen") for r in phase2), "phase 2 reuses the centralized runs"
+
+
+def _settings_with_tasks(monkeypatch, tmp_path, tasks: str, benchmarks: str = "libero_object metaworld_mt10"):
+    monkeypatch.setenv("STUDY_ROOT", str(tmp_path / "study"))
+    monkeypatch.setenv("BENCHMARKS", benchmarks)
+    monkeypatch.setenv("TASKS", tasks)
+    for key in ("ROUNDS", "LOCAL_STEPS", "NUM_CLIENTS", "SEEDS", "PARTITION_SEEDS", "TAG"):
+        monkeypatch.delenv(key, raising=False)
+    return grid.Settings.from_env()
+
+
+def test_default_study_names_are_unchanged(settings):
+    spec = grid.RunSpec("libero_object", "federated", "taskdisjoint", 1000, 1)
+    assert spec.study_id(settings) == "libobject_smolvla_lora_taskdisjoint_5c_r200_ls250_bs64_uni"
+    assert grid.prep_dir(settings, "libero_object").name == "libero_object"
+    assert grid.baseline_dir(settings, "libero_object").name == "libobject_smolvla"
+    assert grid.task_fields(settings, "libero_object")["task_set"] == "all"
+
+
+def test_tasks_make_their_own_study(monkeypatch, tmp_path):
+    s = _settings_with_tasks(monkeypatch, tmp_path, "libero_object_7,libero_object_3")
+    assert s.bench_tasks("libero_object") == ("libero_object_3", "libero_object_7")
+    assert s.bench_tasks("metaworld_mt10") == grid.BENCHMARKS["metaworld_mt10"].task_keys
+    assert grid.bench_spec(s, "libero_object").task_keys == ("libero_object_3", "libero_object_7")
+
+    cen = grid.RunSpec("libero_object", "centralized", None, 1000, None)
+    assert cen.study_id(s).startswith("libobject-t3+7_smolvla_lora_pooled_")
+    assert grid.prep_dir(s, "libero_object").name == "libero_object-t3+7"
+    assert grid.baseline_dir(s, "libero_object").name == "libobject-t3+7_smolvla"
+    assert cen.to_json(s)["tasks"] == ["libero_object_3", "libero_object_7"]
+    assert cen.to_json(s)["task_set"] == "t3+7"
+    mt10 = grid.RunSpec("metaworld_mt10", "centralized", None, 1000, None)
+    assert mt10.study_id(s).startswith("mt10_smolvla_lora_pooled_")
+
+    # Two tasks, five clients: no task-disjoint or shared-core split; Phase 1 trains IID instead,
+    # which is the same run as Phase 2's IID run.
+    phase1 = [r for r in grid.runs_for(1, s) if r.bench == "libero_object" and r.arm == "federated"]
+    phase2 = [r for r in grid.runs_for(2, s) if r.bench == "libero_object"]
+    assert [r.partition for r in phase1] == ["iid"] * 3
+    assert phase2 == phase1
+    assert grid.partition_problem(s, "libero_object", "sharedcore")
+    assert [
+        r.partition for r in grid.runs_for(1, s) if r.bench == "metaworld_mt10" and r.arm == "federated"
+    ] == ["taskdisjoint"] * 3
+
+
+def test_task_subset_slugs(monkeypatch, tmp_path):
+    s = _settings_with_tasks(monkeypatch, tmp_path, "push-v3 reach-v3", "metaworld_mt10")
+    assert grid.task_slug(s, "metaworld_mt10") == "reach+push"
+    six = " ".join(grid.BENCHMARKS["metaworld_mt10"].task_keys[:6])
+    s = _settings_with_tasks(monkeypatch, tmp_path, six, "metaworld_mt10")
+    assert grid.task_slug(s, "metaworld_mt10").startswith("6tasks-")
+    assert grid.partition_problem(s, "metaworld_mt10", "sharedcore") is None
+    every = " ".join(grid.BENCHMARKS["libero_object"].task_keys)
+    s = _settings_with_tasks(monkeypatch, tmp_path, every, "libero_object")
+    assert grid.task_slug(s, "libero_object") == "" and s.task_subset("libero_object") == ()
+
+
+def test_tasks_must_belong_to_the_benchmarks(monkeypatch, tmp_path):
+    with pytest.raises(ValueError, match="libero_spatial_3"):
+        _settings_with_tasks(monkeypatch, tmp_path, "libero_spatial_3", "libero_object")
+    with pytest.raises(ValueError, match="libero_object_10"):
+        _settings_with_tasks(monkeypatch, tmp_path, "libero_object_10", "libero_object")
+
+
+@pytest.mark.parametrize(
+    ("fed", "cen", "arms"),
+    [("1", "1", {"federated", "centralized"}), ("off", "on", {"centralized"}), ("true", "0", {"federated"})],
+)
+def test_arm_switches(monkeypatch, tmp_path, fed, cen, arms):
+    monkeypatch.setenv("RUN_FEDERATED", fed)
+    monkeypatch.setenv("RUN_CENTRALIZED", cen)
+    s = _settings_with_tasks(monkeypatch, tmp_path, "", "libero_object")
+    assert {r.arm for r in grid.runs_for(1, s)} == arms
+    # The switches choose runs, they do not rename them.
+    both = dataclasses.replace(s, run_federated=True, run_centralized=True)
+    assert {r.run_dir(s) for r in grid.runs_for(1, s)} <= {r.run_dir(both) for r in grid.runs_for(1, both)}
+
+
+@pytest.mark.parametrize(("fed", "cen", "match"), [("0", "0", "both off"), ("of", "1", "RUN_FEDERATED")])
+def test_arm_switches_refuse_nothing_and_typos(monkeypatch, tmp_path, fed, cen, match):
+    monkeypatch.setenv("RUN_FEDERATED", fed)
+    monkeypatch.setenv("RUN_CENTRALIZED", cen)
+    with pytest.raises(ValueError, match=match):
+        _settings_with_tasks(monkeypatch, tmp_path, "", "libero_object")
 
 
 def test_seeds_and_partition_seeds_must_pair(monkeypatch, tmp_path):
@@ -130,11 +217,23 @@ def test_aggregation_tolerates_missing_and_broken_runs(tmp_path):
     )
     _write(fed / "eval" / "round_0020" / "result.json", _result({"t0": 40.0}))
     _write(fed / "train" / "client_losses.csv", "round,client_id,loss\n1,0,0.5\n1,1,0.7\n")
+    _write(
+        fed / "train" / "checkpoints.csv",
+        "round,step_equivalent,lr,next_lr,checkpoint\n20,25000,1e-4,9e-5,000020\n",
+    )
     cen = root / "studies" / "s2" / "cen-lora-s1000"
     _write(cen / "run.json", {"bench": "libero_object", "policy": "smolvla", "mode": "lora", "arm": "centralized",
                               "partition": None, "seed": 1000, "partition_seed": None, "rounds": 40,
                               "save_every": 20, "round_steps": 1250})  # fmt: skip
     _write(cen / "train" / "TRAINING_COMPLETE", "{}")
+    _write(cen / "train" / "checkpoints.csv", "step,lr,checkpoint\n25000,1e-4,025000\n")
+    one = root / "studies" / "s4" / "cen-lora-s1000"
+    _write(one / "run.json", {"bench": "libero_object", "policy": "smolvla", "mode": "lora", "arm": "centralized",
+                              "partition": None, "seed": 1000, "partition_seed": None, "rounds": 20,
+                              "save_every": 20, "round_steps": 1250, "tasks": ["libero_object_3"],
+                              "task_set": "t3"})  # fmt: skip
+    _write(one / "train" / "TRAINING_COMPLETE", "{}")
+    _write(one / "eval" / "round_0020" / "result.json", _result({"libero_object_3": 90.0}))
     _write(cen / "eval" / "round_0020" / "result.json", _result({"t0": 60.0}))
     _write(cen / "eval" / "round_0040" / "result.json", _result({"t0": 70.0}))
     broken = root / "studies" / "s3" / "fed-full-iid-s1000-p1"
@@ -146,12 +245,24 @@ def test_aggregation_tolerates_missing_and_broken_runs(tmp_path):
 
     assert collect_results.collect(root) == 0
     rows = list(csv.DictReader((root / "results.csv").open()))
-    assert [r["arm"] for r in rows] == ["federated", "centralized", "centralized", "pretrained"]
+    assert [r["arm"] for r in rows] == [
+        "federated",
+        "centralized",
+        "centralized",
+        "centralized",
+        "pretrained",
+    ]
+    assert [r["task_set"] for r in rows] == ["all", "all", "all", "t3", "all"]
     assert rows[0]["n_clients_holding"] == "1" and rows[0]["task_share_by_client"] == "1.000;0.000"
     assert rows[1]["partition_type"] == "pooled" and rows[2]["round"] == "40"
-    assert list(rows[0])[:13] == collect_results.RESULT_COLUMNS[:13]
+    assert list(rows[0]) == collect_results.RESULT_COLUMNS
     missing = (root / "missing.txt").read_text()
     assert "fed-lora-taskdisjoint" in missing and "missing [40]" in missing
     assert "unreadable" in missing and "cen-lora-s1000" not in missing
     losses = list(csv.DictReader((root / "client_losses.csv").open()))
     assert len(losses) == 2 and losses[0]["mode"] == "lora"
+    lrs = list(csv.DictReader((root / "checkpoint_lrs.csv").open()))  # the arms' columns differ
+    assert [(r["arm"], r["round"], r["step"]) for r in lrs] == [
+        ("federated", "20", ""),
+        ("centralized", "", "25000"),
+    ]

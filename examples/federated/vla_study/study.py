@@ -20,6 +20,7 @@ Settings are environment variables (see grid.py), e.g. `RUN_CENTRALIZED=0 python
 import argparse
 import contextlib
 import csv
+import dataclasses
 import json
 import os
 import shlex
@@ -191,9 +192,9 @@ def prepare_benchmark(s: Settings, bench_name: str) -> dict:
     from lerobot.datasets.dataset_metadata import LeRobotDatasetMetadata
     from lerobot.federated.config import PartitionConfig
     from lerobot.federated.partition import check_exact_cover, episode_table, partition_episodes
-    from lerobot.federated.tasks import BENCHMARKS, benchmark_episodes
+    from lerobot.federated.tasks import benchmark_episodes
 
-    bench = BENCHMARKS[bench_name]
+    bench = grid.bench_spec(s, bench_name)
     meta = LeRobotDatasetMetadata(bench.dataset)
     resolved = benchmark_episodes(meta, bench)
     task_map = {ep: key for key, eps in resolved.items() for ep in eps}
@@ -204,8 +205,17 @@ def prepare_benchmark(s: Settings, bench_name: str) -> dict:
     # pools - all of them, once each. Check them all now rather than inside a long run.
     checks = []
     for partition, (strategy, _) in grid.PARTITIONS.items():
+        problem = grid.partition_problem(s, bench_name, partition)
+        if problem:
+            print(f"{bench_name}: no {partition} partition: {problem}")
+            continue
         for pseed in s.partition_seeds:
-            cfg = PartitionConfig(strategy=strategy, num_clients=s.num_clients, seed=pseed)
+            cfg = PartitionConfig(
+                strategy=strategy,
+                num_clients=s.num_clients,
+                seed=pseed,
+                num_shared_tasks=grid.SHARED_CORE_TASKS,
+            )
             shards = partition_episodes(meta, cfg, episodes=episodes, task_map=task_map)
             check_exact_cover(shards, episodes)
             checks.append(
@@ -222,6 +232,7 @@ def prepare_benchmark(s: Settings, bench_name: str) -> dict:
         {
             "dataset": bench.dataset,
             "benchmark": bench_name,
+            **grid.task_fields(s, bench_name),
             "episode_tasks": {str(ep): key for ep, key in task_map.items()},
             "tasks": resolved,
         },
@@ -334,7 +345,7 @@ def write_run_json(spec: RunSpec, s: Settings) -> None:
     write_json(
         path,
         {
-            **spec.to_json(),
+            **spec.to_json(s),
             "policy": grid.POLICY,
             "study": spec.study_id(s),
             "run": spec.run_id(),
@@ -430,7 +441,11 @@ def eval_targets(run_dir: Path, run: dict) -> list[tuple[int, Path]]:
 def evaluate_run(
     run_dir: Path, s: Settings, device: str, only_round: int | None = None, tasks: str = ""
 ) -> int:
+    """Evaluate the run's unevaluated checkpoints on `tasks` (comma-separated keys), by default on
+    the tasks it was trained on (run.json; all of the benchmark's if it does not say)."""
     run = json.loads((run_dir / "run.json").read_text())
+    if not tasks and run.get("task_set", "all") != "all":
+        tasks = ",".join(run["tasks"])
     targets = [t for t in eval_targets(run_dir, run) if only_round is None or t[0] == only_round]
     failures = 0
     for rnd, ckpt in targets:
@@ -494,6 +509,7 @@ def build_baseline(bench: str, s: Settings, device: str) -> Path:
                 "partition": None,
                 "seed": None,
                 "partition_seed": None,
+                **grid.task_fields(s, bench),
                 "rounds": 0,
                 "round_steps": 1,
                 "save_every": s.save_every,
@@ -512,7 +528,7 @@ def build_baseline(bench: str, s: Settings, device: str) -> Path:
 
 def baseline(bench: str, s: Settings, device: str) -> int:
     bdir = grid.baseline_dir(s, bench)
-    print(f"\n=== baseline: untrained {grid.POLICY} on {bench}", flush=True)
+    print(f"\n=== baseline: untrained {grid.POLICY} on {grid.bench_label(s, bench)}", flush=True)
     if (bdir / "eval" / "round_0000" / "result.json").exists():
         print("    already evaluated")
         return 0
@@ -529,13 +545,22 @@ def selected_runs(args, s: Settings) -> list[RunSpec]:
     else:
         # `run` and `plan` default to Phase 1; `eval` and `status` cover whatever exists.
         phases = [1, 2] if args.cmd in ("eval", "status") else [1]
-    runs = [spec for phase in phases for spec in grid.runs_for(phase, s)]
+    # dict.fromkeys: when Phase 1 falls back to IID (too few tasks), Phase 2's IID run is the same.
+    runs = list(dict.fromkeys(spec for phase in phases for spec in grid.runs_for(phase, s)))
     if getattr(args, "only", None):
         runs = [r for r in runs if args.only in r.label()]
     return runs
 
 
 def cmd_plan(args, s: Settings) -> int:
+    for bench in s.benchmarks:
+        if s.task_subset(bench):
+            print(f"{bench}: tasks {' '.join(s.bench_tasks(bench))} (studies {grid.bench_label(s, bench)}_*)")
+        for partition in grid.PARTITIONS:
+            problem = grid.partition_problem(s, bench, partition)
+            if problem and s.run_federated:
+                fallback = " (Phase 1 trains iid instead)" if partition == "taskdisjoint" else ""
+                print(f"{bench}: no {partition} run: {problem}{fallback}")
     runs = selected_runs(args, s)
     for i, spec in enumerate(runs):
         state = "done" if is_complete(spec.run_dir(s)) else f"{progress(spec, s):g}/{s.rounds}"
@@ -610,7 +635,7 @@ def cmd_status(args, s: Settings) -> int:
         )
     for bench in s.benchmarks:
         done = (grid.baseline_dir(s, bench) / "eval" / "round_0000" / "result.json").exists()
-        print(f"baseline {bench}: {'evaluated' if done else 'pending'}")
+        print(f"baseline {grid.bench_label(s, bench)}: {'evaluated' if done else 'pending'}")
     return 0
 
 
@@ -633,8 +658,9 @@ SMOKE_SETTINGS = {
     "EVAL_EPISODES": "1",
     "SEEDS": "1000",
     "PARTITION_SEEDS": "1",
+    "TASKS": "",
 }
-# Benchmark key -> (benchmark, federated partition, single task to keep or "" for all ten).
+# Benchmark key -> (benchmark, federated partition, TASKS: one task to keep or "" for all ten).
 SMOKE_BENCHES = {
     "libero_object": ("libero_object", "taskdisjoint", ""),
     "metaworld": ("metaworld_mt10", "iid", "reach-v3"),
@@ -646,16 +672,6 @@ def smoke_settings(root: Path, **extra: str) -> Settings:
     return Settings.from_env()
 
 
-def _restrict_task_map(s: Settings, bench: str, task: str) -> None:
-    """A task map holding only one task's episodes (the single-task Meta-World smoke test)."""
-    path = grid.task_map_path(s, bench)
-    payload = json.loads(path.read_text())
-    if task and set(payload["episode_tasks"].values()) != {task}:
-        payload["episode_tasks"] = {ep: key for ep, key in payload["episode_tasks"].items() if key == task}
-        payload["tasks"] = {task: payload["tasks"][task]}
-        write_json(path, payload)
-
-
 def _size_gb(path: Path) -> float:
     return round(sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1024**3, 3)
 
@@ -663,9 +679,8 @@ def _size_gb(path: Path) -> float:
 def cmd_smoke_case(args, s: Settings) -> int:
     bench_key, arm = args.name.split("-")
     bench, partition, only_task = SMOKE_BENCHES[bench_key]
-    s = smoke_settings(s.study_root / "smoke" / bench_key)
+    s = smoke_settings(s.study_root / "smoke" / bench_key, TASKS=only_task)
     ensure_prepared(s, bench)
-    _restrict_task_map(s, bench, only_task)
     federated = arm == "fed"
     spec = RunSpec(
         bench,
@@ -681,7 +696,7 @@ def cmd_smoke_case(args, s: Settings) -> int:
     train_s = time.time() - start
     ok_train = rc == 0 and is_complete(run_dir)
     eval_start = time.time()
-    rc_eval = (
+    rc_eval = (  # one task: LIBERO-Object's first, or the one Meta-World task trained on
         evaluate_run(run_dir, s, s.eval_device, only_round=s.rounds, tasks=only_task or "libero_object_0")
         if ok_train
         else 1
@@ -877,6 +892,7 @@ def cmd_bench_workers(args, s: Settings) -> int:
 
 def cmd_bench_eval(args, s: Settings) -> int:
     """SmolVLA evaluation speed (episodes/hour) per device: the untrained model, one episode per task."""
+    s = dataclasses.replace(s, tasks=())  # always every task: comparable with earlier measurements
     failed = 0
     for device in args.devices:
         for bench in ("libero_object", "metaworld_mt10"):
