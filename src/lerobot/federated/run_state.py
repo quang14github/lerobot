@@ -59,6 +59,7 @@ _FINGERPRINT_EXCLUDED = (
     "fl.stop_after_rounds",
     "fl.audit_gradients",
     "fl.allow_config_change",
+    "fl.save_client_models",
     "policy.device",
 )
 

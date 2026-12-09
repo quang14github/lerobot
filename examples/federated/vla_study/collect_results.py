@@ -6,6 +6,9 @@
 Writes, under STUDY_ROOT (default outputs/vla_study):
 
   results.csv          one row per (run, evaluated round, task)
+  client_results.csv   federated runs with CLIENT_EVAL=1: one row per (run, round, client, task the
+                       client holds): the client's model just before aggregation against the global
+                       model after it, same round, same task, same eval seed
   client_losses.csv    every federated run's per-client, per-round training loss
   checkpoint_lrs.csv   the learning rate at every checkpoint, both arms
   missing.txt          runs without results yet, failed runs, unreadable files
@@ -38,6 +41,27 @@ RESULT_COLUMNS = [
     "task_share_by_client",
     "success_rate",
     "n_episodes",
+    "run",
+]
+
+
+CLIENT_COLUMNS = [
+    "benchmark",
+    "task_set",
+    "policy",
+    "mode",
+    "partition_type",
+    "seed",
+    "partition_seed",
+    "round",
+    "client",
+    "task",
+    "client_task_share",
+    "client_success_rate",
+    "client_n_episodes",
+    "global_success_rate",
+    "global_n_episodes",
+    "aggregation_change",
     "run",
 ]
 
@@ -127,6 +151,74 @@ def _run_rows(run_dir: Path, root: Path, problems: list[str], protocols: set) ->
     return rows
 
 
+def _client_rows(run_dir: Path, root: Path, problems: list[str]) -> list[dict]:
+    """Pre-aggregation client models against the global model of the same round.
+
+    `aggregation_change` = global - client success rate (percentage points): negative where
+    averaging lost what the client had learned on its own task.
+    """
+    client_eval = run_dir / "eval_clients"
+    saved = run_dir / "train" / "client_checkpoints"
+    if not client_eval.is_dir() and not saved.is_dir():
+        return []
+    run = _read_json(run_dir / "run.json", problems)
+    if run is None:
+        return []
+    manifest_path = run_dir / "train" / "manifest.json"
+    manifest = _read_json(manifest_path, problems) if manifest_path.exists() else None
+    rows = []
+    for result_path in sorted(client_eval.glob("round_*/client_*/result.json")):
+        result = _read_json(result_path, problems)
+        if result is None:
+            continue
+        rnd = int(result_path.parent.parent.name.removeprefix("round_"))
+        cid = result_path.parent.name.removeprefix("client_")
+        global_path = run_dir / "eval" / f"round_{rnd:04d}" / "result.json"
+        global_result = _read_json(global_path, problems) if global_path.exists() else None
+        global_tasks = (global_result or {}).get("tasks", {})
+        for task, metrics in sorted(result["tasks"].items()):
+            share = ""
+            if manifest and task in manifest.get("tasks", {}):
+                share = f"{manifest['tasks'][task]['episode_share'].get(cid, 0.0):.3f}"
+            after = global_tasks.get(task)
+            rows.append(
+                {
+                    "benchmark": run.get("bench", ""),
+                    "task_set": run.get("task_set", "all"),
+                    "policy": run.get("policy", ""),
+                    "mode": run.get("mode", ""),
+                    "partition_type": run.get("partition") or "",
+                    "seed": run.get("seed", ""),
+                    "partition_seed": run.get("partition_seed", ""),
+                    "round": rnd,
+                    "client": cid,
+                    "task": task,
+                    "client_task_share": share,
+                    "client_success_rate": f"{metrics['success_rate']:.2f}",
+                    "client_n_episodes": metrics["n_episodes"],
+                    "global_success_rate": f"{after['success_rate']:.2f}" if after else "",
+                    "global_n_episodes": after["n_episodes"] if after else "",
+                    "aggregation_change": f"{after['success_rate'] - metrics['success_rate']:.2f}"
+                    if after
+                    else "",
+                    "run": str(run_dir.relative_to(root)),
+                }
+            )
+    pending = [
+        f"{ckpt.name}/{client.name}"
+        for ckpt in (sorted(p for p in saved.iterdir() if p.name.isdigit()) if saved.is_dir() else [])
+        for client in sorted(ckpt.glob("client_*"))
+        if (client / "pretrained_model").is_dir()
+        and not (client_eval / f"round_{int(ckpt.name):04d}" / client.name / "result.json").exists()
+    ]
+    if pending:
+        problems.append(
+            f"{run_dir.relative_to(root)}: client models not evaluated yet: {', '.join(pending[:10])}"
+            + (f" (+{len(pending) - 10} more)" if len(pending) > 10 else "")
+        )
+    return rows
+
+
 def _read_csv(src: Path, extra: dict) -> list[dict]:
     with src.open() as f:
         return [{**extra, **row} for row in csv.DictReader(f)]
@@ -151,10 +243,11 @@ def collect(root: Path) -> int:
     run_dirs = sorted(p.parent for p in (root / "studies").glob("*/*/run.json")) + sorted(
         p.parent for p in (root / "baselines").glob("*/run.json")
     )
-    rows = []
+    rows, client_rows = [], []
     for run_dir in run_dirs:
         try:
             rows += _run_rows(run_dir, root, problems, protocols)
+            client_rows += _client_rows(run_dir, root, problems)
         except Exception as err:  # noqa: BLE001 - one broken run must not hide the others
             problems.append(f"{run_dir}: {type(err).__name__}: {err}")
     if len(protocols) > 1:
@@ -166,6 +259,13 @@ def collect(root: Path) -> int:
         writer.writeheader()
         writer.writerows(rows)
     tmp.replace(root / "results.csv")
+    if client_rows:
+        tmp = root / "client_results.csv.tmp"
+        with tmp.open("w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=CLIENT_COLUMNS)
+            writer.writeheader()
+            writer.writerows(client_rows)
+        tmp.replace(root / "client_results.csv")
 
     losses: list[dict] = []
     lrs: list[dict] = []
@@ -193,6 +293,8 @@ def collect(root: Path) -> int:
 
     (root / "missing.txt").write_text("\n".join(problems) + ("\n" if problems else ""))
     print(f"{len(rows)} result rows from {len(run_dirs)} runs -> {root / 'results.csv'}")
+    if client_rows:
+        print(f"{len(client_rows)} client-vs-global rows -> {root / 'client_results.csv'}")
     print(f"{len(problems)} runs incomplete or with problems -> {root / 'missing.txt'}")
     return 0
 

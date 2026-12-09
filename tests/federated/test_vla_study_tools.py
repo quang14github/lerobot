@@ -41,6 +41,8 @@ def settings(tmp_path, monkeypatch):
         "RUN_FEDERATED",
         "RUN_CENTRALIZED",
         "TASKS",
+        "CLIENT_EVAL",
+        "CLIENT_EVAL_EPISODES",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("STUDY_ROOT", str(tmp_path / "study"))
@@ -266,3 +268,65 @@ def test_aggregation_tolerates_missing_and_broken_runs(tmp_path):
         ("federated", "20", ""),
         ("centralized", "", "25000"),
     ]
+
+
+def test_client_eval_saves_client_models_without_renaming_runs(settings):
+    fed = grid.RunSpec("libero_object", "federated", "taskdisjoint", 1000, 1)
+    on = dataclasses.replace(settings, save_client_models=True)
+    assert "--fl.save_client_models=true" in grid.federated_command(fed, on, Path("/out"))
+    assert not any("save_client_models" in a for a in grid.federated_command(fed, settings, Path("/out")))
+    assert fed.run_dir(on) == fed.run_dir(settings)
+    assert settings.client_eval_episodes == settings.eval_episodes
+
+
+def test_client_results_compare_each_client_with_the_global_model(tmp_path):
+    root = tmp_path
+    run = root / "studies" / "s1" / "fed-lora-taskdisjoint-s1000-p1"
+    _write(run / "run.json", {"bench": "libero_object", "policy": "smolvla", "mode": "lora", "arm": "federated",
+                              "partition": "taskdisjoint", "seed": 1000, "partition_seed": 1, "rounds": 20,
+                              "save_every": 20, "round_steps": 1})  # fmt: skip
+    _write(run / "train" / "TRAINING_COMPLETE", "{}")
+    _write(
+        run / "train" / "manifest.json",
+        {
+            "tasks": {
+                "a": {"clients_holding": 1, "episode_share": {"0": 1.0, "1": 0.0}},
+                "b": {"clients_holding": 1, "episode_share": {"0": 0.0, "1": 1.0}},
+            }
+        },
+    )
+    _write(run / "eval" / "round_0020" / "result.json", _result({"a": 30.0, "b": 80.0}))
+    _write(run / "eval_clients" / "round_0020" / "client_0" / "result.json", _result({"a": 90.0}))
+    _write(
+        run / "train" / "client_checkpoints" / "000020" / "client_0" / "pretrained_model" / "config.json",
+        "{}",
+    )
+    _write(
+        run / "train" / "client_checkpoints" / "000020" / "client_1" / "pretrained_model" / "config.json",
+        "{}",
+    )
+
+    assert collect_results.collect(root) == 0
+    rows = list(csv.DictReader((root / "client_results.csv").open()))
+    assert len(rows) == 1 and list(rows[0]) == collect_results.CLIENT_COLUMNS
+    row = rows[0]
+    assert (row["client"], row["task"], row["client_task_share"]) == ("0", "a", "1.000")
+    assert (row["client_success_rate"], row["global_success_rate"]) == ("90.00", "30.00")
+    assert row["aggregation_change"] == "-60.00"
+    assert "client models not evaluated yet: 000020/client_1" in (root / "missing.txt").read_text()
+
+
+@pytest.mark.parametrize(
+    ("value", "save", "evaluate"),
+    [("0", False, False), ("save", True, False), ("1", True, True), ("on", True, True)],
+)
+def test_client_eval_can_save_without_evaluating(monkeypatch, tmp_path, value, save, evaluate):
+    monkeypatch.setenv("CLIENT_EVAL", value)
+    s = _settings_with_tasks(monkeypatch, tmp_path, "", "libero_object")
+    assert (s.save_client_models, s.client_eval) == (save, evaluate)
+
+
+def test_client_eval_refuses_unknown_values(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLIENT_EVAL", "saved")
+    with pytest.raises(ValueError, match="save"):
+        _settings_with_tasks(monkeypatch, tmp_path, "", "libero_object")

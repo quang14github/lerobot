@@ -45,6 +45,7 @@ import copy
 import dataclasses
 import json
 import logging
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -62,6 +63,7 @@ from lerobot.common.train_utils import (
     publish_trained_model,
     push_checkpoint_to_hub,
     save_checkpoint,
+    save_pretrained_model,
     update_last_checkpoint,
     verify_pretrained_weights,
 )
@@ -247,6 +249,30 @@ ROUND_FIELDS = [
     "gpu_mem_peak_gb", "rss_gb", "rss_with_workers_gb",
 ]  # fmt: skip
 CHECKPOINT_FIELDS = ["round", "step_equivalent", "lr", "next_lr", "checkpoint"]
+
+
+CLIENT_CHECKPOINTS_DIR = "client_checkpoints"
+
+
+def client_model_dir(output_dir: Path, checkpoint_name: str, client_id: int) -> Path:
+    """Where `--fl.save_client_models` writes one client's pre-aggregation model of one round."""
+    return (
+        Path(output_dir)
+        / CLIENT_CHECKPOINTS_DIR
+        / checkpoint_name
+        / f"client_{client_id}"
+        / "pretrained_model"
+    )
+
+
+def _save_client_model(target: Path, cfg, unwrapped, preprocessor, postprocessor, accelerator) -> None:
+    """Write the client's current (local) model, replacing any earlier copy only once complete, so
+    an interrupted save or a round replayed after a resume never leaves a half-written model."""
+    tmp = target.with_name(target.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    save_pretrained_model(tmp, cfg, unwrapped, preprocessor, postprocessor, accelerator)
+    shutil.rmtree(target, ignore_errors=True)
+    tmp.rename(target)
 
 
 def _write_json(path: Path, payload) -> None:
@@ -656,6 +682,9 @@ def fl_train(cfg: FederatedTrainPipelineConfig):
             selected = _select_clients(shards, cfg.fl.clients_per_round, selection_rng)
             round_lrs = [group["lr"] for group in optimizer.param_groups]
 
+            is_checkpoint_round = cfg.save_checkpoint and (
+                rnd == cfg.fl.rounds or (cfg.fl.save_freq_rounds > 0 and rnd % cfg.fl.save_freq_rounds == 0)
+            )
             accumulator = DeltaAccumulator()
             client_losses = {}
             client_rows = []
@@ -709,6 +738,20 @@ def fl_train(cfg: FederatedTrainPipelineConfig):
                     local_loss += tracker.loss.val
                     runtime.local_steps_done += 1
                 runtime.rounds_participated += 1
+                if cfg.fl.save_client_models and is_checkpoint_round:
+                    # The client's model just before aggregation: what it would deploy on its own.
+                    _save_client_model(
+                        client_model_dir(
+                            output_dir,
+                            get_step_checkpoint_dir(cfg.output_dir, cfg.fl.rounds, rnd).name,
+                            client_id,
+                        ),
+                        cfg,
+                        unwrapped,
+                        preprocessor,
+                        postprocessor,
+                        accelerator,
+                    )
 
                 # 3. Upload: only the weight change leaves the client, and it is folded into the
                 # running aggregate immediately rather than kept until the end of the round.
@@ -813,9 +856,7 @@ def fl_train(cfg: FederatedTrainPipelineConfig):
             progbar.update(1)
 
             is_last_round = rnd == cfg.fl.rounds
-            if cfg.save_checkpoint and (
-                is_last_round or (cfg.fl.save_freq_rounds > 0 and rnd % cfg.fl.save_freq_rounds == 0)
-            ):
+            if is_checkpoint_round:
                 logging.info(f"Checkpointing the global model after round {rnd}")
                 checkpoint_dir = get_step_checkpoint_dir(cfg.output_dir, cfg.fl.rounds, rnd)
                 # No optimizer state: it would be the last client's local state, which nothing

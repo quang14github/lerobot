@@ -451,38 +451,119 @@ def evaluate_run(
     for rnd, ckpt in targets:
         if _stop["requested"]:
             break
-        lock = run_dir / "eval" / f"round_{rnd:04d}.lock"
-        if not acquire(lock):
-            print(f"    round {rnd}: being evaluated by another process")
+        failures += _evaluate_model(
+            ckpt / "pretrained_model",
+            run_dir / "eval" / f"round_{rnd:04d}",
+            run["bench"],
+            tasks,
+            s.eval_episodes,
+            s,
+            device,
+            run_dir / "logs" / f"eval_round_{rnd:04d}_{stamp()}.log",
+            f"round {rnd}",
+        )
+    return 1 if failures else 0
+
+
+def _evaluate_model(
+    model: Path,
+    out: Path,
+    bench: str,
+    tasks: str,
+    episodes: int,
+    s: Settings,
+    device: str,
+    log: Path,
+    what: str,
+) -> int:
+    """Run eval_run.py on one model directory into `out`, unless another process holds its lock.
+    Returns 1 on failure, else 0."""
+    lock = out.with_name(out.name + ".lock")
+    if not acquire(lock):
+        print(f"    {what}: being evaluated by another process")
+        return 0
+    try:
+        cmd = [
+            sys.executable,
+            HERE / "eval_run.py",
+            "--checkpoint",
+            model,
+            "--benchmark",
+            bench,
+            "--out",
+            out,
+            "--device",
+            device,
+            "--n-episodes",
+            episodes,
+            "--seed",
+            s.eval_seed,
+            "--batch-size",
+            s.eval_batch_size,
+        ]
+        if tasks:
+            cmd += ["--tasks", tasks]
+        rc = run_logged(cmd, log)
+        if rc != 0 and not _stop["requested"]:
+            print(f"!!  evaluation of {what} failed (exit {rc})")
+            return 1
+        return 0
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def client_eval_targets(run_dir: Path) -> list[tuple[int, int, Path]]:
+    """(round, client, model) of every saved pre-aggregation client model not evaluated yet."""
+    root = train_dir(run_dir) / "client_checkpoints"
+    if not root.is_dir():
+        return []
+    out = []
+    for ckpt in sorted(p for p in root.iterdir() if p.name.isdigit()):
+        for client in sorted(ckpt.glob("client_*"), key=lambda p: int(p.name.removeprefix("client_"))):
+            model = client / "pretrained_model"  # written whole, then renamed into place
+            cid = int(client.name.removeprefix("client_"))
+            done = run_dir / "eval_clients" / f"round_{int(ckpt.name):04d}" / f"client_{cid}" / "result.json"
+            if (model / "config.json").exists() and not done.exists():
+                out.append((int(ckpt.name), cid, model))
+    return out
+
+
+def evaluate_clients(
+    run_dir: Path,
+    s: Settings,
+    device: str,
+    only_round: int | None = None,
+    only_clients: list[int] | None = None,
+    max_tasks: int | None = None,
+) -> int:
+    """Evaluate each saved client model (taken just before aggregation) on the tasks that client
+    holds, into eval_clients/round_XXXX/client_K/. The global model of the same round, evaluated
+    with the same seed into eval/round_XXXX/, is what it is compared with."""
+    run = json.loads((run_dir / "run.json").read_text())
+    manifest_path = train_dir(run_dir) / "manifest.json"
+    if not manifest_path.is_file():
+        return 0
+    held = {c["client_id"]: sorted(c["tasks"]) for c in json.loads(manifest_path.read_text())["clients"]}
+    failures = 0
+    for rnd, cid, model in client_eval_targets(run_dir):
+        if _stop["requested"]:
+            break
+        if (only_round is not None and rnd != only_round) or (
+            only_clients is not None and cid not in only_clients
+        ):
             continue
-        try:
-            out = run_dir / "eval" / f"round_{rnd:04d}"
-            cmd = [
-                sys.executable,
-                HERE / "eval_run.py",
-                "--checkpoint",
-                ckpt / "pretrained_model",
-                "--benchmark",
-                run["bench"],
-                "--out",
-                out,
-                "--device",
-                device,
-                "--n-episodes",
-                s.eval_episodes,
-                "--seed",
-                s.eval_seed,
-                "--batch-size",
-                s.eval_batch_size,
-            ]
-            if tasks:
-                cmd += ["--tasks", tasks]
-            rc = run_logged(cmd, run_dir / "logs" / f"eval_round_{rnd:04d}_{stamp()}.log")
-            if rc != 0 and not _stop["requested"]:
-                failures += 1
-                print(f"!!  evaluation of round {rnd} failed (exit {rc})")
-        finally:
-            lock.unlink(missing_ok=True)
+        tasks = held[cid][:max_tasks] if max_tasks else held[cid]
+        failures += _evaluate_model(
+            model,
+            run_dir / "eval_clients" / f"round_{rnd:04d}" / f"client_{cid}",
+            run["bench"],
+            ",".join(tasks),
+            s.client_eval_episodes,
+            s,
+            device,
+            run_dir / "logs" / f"eval_client{cid}_round_{rnd:04d}_{stamp()}.log",
+            f"client {cid} before aggregation in round {rnd}",
+        )
     return 1 if failures else 0
 
 
@@ -588,6 +669,8 @@ def cmd_run(args, s: Settings) -> int:
             return rc
         if evaluate:
             evaluate_run(spec.run_dir(s), s, s.eval_device)
+            if s.client_eval and spec.arm == "federated":
+                evaluate_clients(spec.run_dir(s), s, s.eval_device)
     print("\nall selected runs are complete")
     return 0
 
@@ -595,7 +678,7 @@ def cmd_run(args, s: Settings) -> int:
 def cmd_eval(args, s: Settings) -> int:
     device = args.device or s.eval_device
     failures = 0
-    if not args.no_baseline:
+    if not (args.no_baseline or args.clients_only):
         for bench in s.benchmarks:
             if not _stop["requested"]:
                 failures += baseline(bench, s, device)
@@ -605,7 +688,10 @@ def cmd_eval(args, s: Settings) -> int:
             break
         if (run_dir / "run.json").exists():
             print(f"\n=== eval {spec.label()}")
-            failures += evaluate_run(run_dir, s, device)
+            if not args.clients_only:
+                failures += evaluate_run(run_dir, s, device)
+            if (s.client_eval or args.clients_only) and spec.arm == "federated":
+                failures += evaluate_clients(run_dir, s, device)
     return 1 if failures else 0
 
 
@@ -679,9 +765,11 @@ def _size_gb(path: Path) -> float:
 def cmd_smoke_case(args, s: Settings) -> int:
     bench_key, arm = args.name.split("-")
     bench, partition, only_task = SMOKE_BENCHES[bench_key]
-    s = smoke_settings(s.study_root / "smoke" / bench_key, TASKS=only_task)
-    ensure_prepared(s, bench)
     federated = arm == "fed"
+    s = smoke_settings(
+        s.study_root / "smoke" / bench_key, TASKS=only_task, CLIENT_EVAL="1" if federated else "0"
+    )
+    ensure_prepared(s, bench)
     spec = RunSpec(
         bench,
         "federated" if federated else "centralized",
@@ -701,11 +789,15 @@ def cmd_smoke_case(args, s: Settings) -> int:
         if ok_train
         else 1
     )
+    if federated and ok_train:  # one client's pre-aggregation model, on its first task
+        evaluate_clients(run_dir, s, s.eval_device, only_round=s.rounds, only_clients=[0], max_tasks=1)
+    client_result = run_dir / "eval_clients" / f"round_{s.rounds:04d}" / "client_0" / "result.json"
     out = train_dir(run_dir)
     summary = {
         "case": args.name,
         "train_ok": ok_train,
         "eval_ok": rc_eval == 0 and (run_dir / "eval" / f"round_{s.rounds:04d}" / "result.json").exists(),
+        "client_eval_ok": client_result.exists() if federated else None,
         "train_s": round(train_s, 1),
         "eval_s": round(time.time() - eval_start, 1),
         "total_s": round(time.time() - start, 1),
@@ -729,7 +821,7 @@ def cmd_smoke_case(args, s: Settings) -> int:
         summary["eval"] = json.loads(result.read_text())
     write_json(s.study_root / "summaries" / f"{args.name}.json", summary)
     print(json.dumps({k: v for k, v in summary.items() if k not in ("rounds", "eval")}, indent=1))
-    return 0 if summary["train_ok"] and summary["eval_ok"] else 1
+    return 0 if summary["train_ok"] and summary["eval_ok"] and summary["client_eval_ok"] is not False else 1
 
 
 def cmd_smoke_resume(args, s: Settings) -> int:
@@ -944,6 +1036,11 @@ def main() -> int:
         if name == "eval":
             p.add_argument("--device", help="cuda or cpu (default EVAL_DEVICE)")
             p.add_argument("--no-baseline", action="store_true")
+            p.add_argument(
+                "--clients-only",
+                action="store_true",
+                help="evaluate only the saved client models (CLIENT_EVAL=save runs), whatever CLIENT_EVAL is",
+            )
     sub.add_parser("baseline").add_argument("--device")
     sub.add_parser("aggregate")
     p = sub.add_parser("smoke")

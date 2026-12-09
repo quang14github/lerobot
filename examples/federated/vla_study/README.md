@@ -41,6 +41,7 @@ are the planned study:
 | `CLIENT_WEIGHTING`, `CLIENT_OPT_STATE` | `uniform`, `reset` | |
 | `DEVICE`, `EVAL_DEVICE` | `cuda`, `cuda` | `EVAL_DEVICE=cpu` evaluates on the CPU |
 | `EVAL_EPISODES`, `EVAL_SEED` | 10, 1000 | per task, for every evaluation |
+| `CLIENT_EVAL`, `CLIENT_EVAL_EPISODES` | 0, `EVAL_EPISODES` | each client's model just before aggregation: `0` off, `save` save only, `1` save and evaluate (see [Client models before aggregation](#client-models-before-aggregation)) |
 | `TAG`, `TRACKIO_PROJECT`, `TRACKIO_SPACE_ID` | empty | a note in study names; track runs with Trackio (local database, or a Hugging Face Space if `TRACKIO_SPACE_ID` is set) |
 
 ## 1. Prepare
@@ -161,6 +162,52 @@ Phase 2 is federated only: the centralized runs of Phase 1 are the reference for
 - **IID:** each client gets a random, equal share (within one episode) of every task's episodes.
 - **Shared-core:** the partition seed picks 5 tasks that are split equally across all clients;
   each of the other 5 tasks goes whole to one client.
+
+## Client models before aggregation
+
+Does averaging cost a client what it learned on its own tasks? With `CLIENT_EVAL=1`, each federated
+run also saves every client's local model at each checkpoint round, right after its local steps and
+before its delta is averaged. `run` and `eval` then evaluate each of them on the tasks that client
+holds, with the same seed as the global model, so the two face the same initial states:
+
+```bash
+CLIENT_EVAL=1 python $S/study.py run
+```
+
+`CLIENT_EVAL=save` only saves them, to evaluate later or elsewhere; `eval --clients-only`
+evaluates saved client models (whatever `CLIENT_EVAL` is) and nothing else: no baseline, no
+global checkpoints. To evaluate on another machine, copy what it needs (the run's identity, the
+partition manifest, the client models, and the global results to compare with), then run `eval`
+there with the study's settings (`ROUNDS`, `SEEDS`, `TASKS`, ...: they locate the runs):
+
+```bash
+# on the training machine: train and save, evaluate the global model as usual
+CLIENT_EVAL=save python $S/study.py run
+# copy to the other machine (OTHER:$STUDY_ROOT, same layout)
+rsync -a --prune-empty-dirs --include='*/' --include='run.json' --include='study.env' \
+  --include='train/manifest.json' --include='train/TRAINING_COMPLETE' \
+  --include='train/client_checkpoints/***' --include='eval/***' --exclude='*' $STUDY_ROOT/studies OTHER:$STUDY_ROOT/
+# on the other machine
+python $S/study.py eval --clients-only
+python $S/study.py aggregate        # client_results.csv
+```
+
+The models load `lerobot/smolvla_base` from the Hub (or the Hugging Face cache) on the other
+machine. Rerun the rsync and `eval --clients-only` as more rounds are saved: evaluated models
+are skipped. Copy `eval/` again before `aggregate`, so the newest global results are there.
+
+- **Output:** `<run>/eval_clients/round_XXXX/client_K/result.json`, next to the global model's
+  `<run>/eval/round_XXXX/result.json`. `aggregate` writes `client_results.csv`: one row per round,
+  client and task it holds, with the client's and the global model's success rates and
+  `aggregation_change` (global minus client, in points; negative where averaging lost skill).
+  `missing.txt` lists client models not evaluated yet.
+- **Not part of the run's identity:** it can be switched on for a run already in progress (client
+  models are saved from its next checkpoint round on), and off again.
+- **Cost:** per eval round, 5 clients x the tasks each holds x `CLIENT_EVAL_EPISODES`. Each
+  client holds 2 tasks under task-disjoint (100 episodes: as many as the global evaluation), 6
+  under shared-core (3x) and all 10 under IID (5x). `CLIENT_EVAL_EPISODES` lowers it. Disk: about 0.16 GB per
+  client per checkpoint round (8 GB per run at the defaults), in `<run>/train/client_checkpoints/`;
+  delete that folder once `eval_clients/` is complete.
 
 ## Task subsets
 

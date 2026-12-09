@@ -10,6 +10,8 @@ Settings are environment variables. The defaults reproduce the planned study:
   CLIENT_WEIGHTING=uniform CLIENT_OPT_STATE=reset NUM_WORKERS=3 CEN_NUM_WORKERS=12
   DEVICE=cuda MIXED_PRECISION=bf16
   EVAL_EPISODES=10 EVAL_SEED=1000 EVAL_DEVICE=cuda
+  CLIENT_EVAL=0 CLIENT_EVAL_EPISODES=$EVAL_EPISODES   (clients' models before aggregation:
+                     0 off, save: save them only, 1: save them and evaluate them in `run` / `eval`)
   STUDY_ROOT=outputs/vla_study TAG= TRACKIO_PROJECT=
 
 Run identity (no timestamps, so rerunning a command finds and continues the same run):
@@ -69,7 +71,11 @@ def _env(name: str, default: str) -> str:
 
 
 def _flag(name: str, default: str = "1") -> bool:
-    value = _env(name, default).strip().lower()
+    return _parse_flag(name, _env(name, default))
+
+
+def _parse_flag(name: str, value: str) -> bool:
+    value = value.strip().lower()
     if value in ("1", "true", "yes", "on"):
         return True
     if value in ("0", "false", "no", "off"):
@@ -79,6 +85,20 @@ def _flag(name: str, default: str = "1") -> bool:
 
 def _ints(name: str, default: str) -> tuple[int, ...]:
     return tuple(int(x) for x in _env(name, default).split())
+
+
+def _client_eval(value: str) -> tuple[bool, bool]:
+    """CLIENT_EVAL -> (save client models, evaluate them)."""
+    value = value.strip().lower()
+    if value == "save":
+        return True, False
+    try:
+        on = _parse_flag("CLIENT_EVAL", value)
+    except ValueError:
+        raise ValueError(
+            f"CLIENT_EVAL={value!r}: use 0 (off), save (save only) or 1 (save and evaluate)"
+        ) from None
+    return on, on
 
 
 def _words(name: str, default: str = "") -> tuple[str, ...]:
@@ -110,6 +130,9 @@ class Settings:
     eval_seed: int
     eval_batch_size: int
     eval_device: str
+    save_client_models: bool
+    client_eval: bool
+    client_eval_episodes: int
     tag: str
     trackio_project: str
     trackio_space_id: str
@@ -139,6 +162,9 @@ class Settings:
             eval_seed=int(_env("EVAL_SEED", "1000")),
             eval_batch_size=int(_env("EVAL_BATCH_SIZE", "1")),
             eval_device=_env("EVAL_DEVICE", "cuda"),
+            save_client_models=_client_eval(_env("CLIENT_EVAL", "0"))[0],
+            client_eval=_client_eval(_env("CLIENT_EVAL", "0"))[1],
+            client_eval_episodes=int(_env("CLIENT_EVAL_EPISODES", _env("EVAL_EPISODES", "10"))),
             tag="".join(c if c.isalnum() or c in ".-" else "-" for c in _env("TAG", "")),
             trackio_project=_env("TRACKIO_PROJECT", ""),
             trackio_space_id=_env("TRACKIO_SPACE_ID", ""),
@@ -397,6 +423,8 @@ def federated_command(
         *vla_study.peft_args(),
         *vla_study.scheduler_args(s.rounds, s.local_steps, s.num_clients, "federated"),
         *_trackio_args(s),
+        # Not part of the run's identity: it only adds files, so it can be switched mid-run.
+        *(["--fl.save_client_models=true"] if s.save_client_models else []),
     ]
     return _apply_overrides(args, overrides)
 

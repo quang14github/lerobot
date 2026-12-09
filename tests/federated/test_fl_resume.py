@@ -67,7 +67,9 @@ def dataset_root(tmp_path_factory):
     return root
 
 
-def make_cfg(root, output_dir, *, stop_after_rounds=0, reset_optimizer=True, local_steps=3):
+def make_cfg(
+    root, output_dir, *, stop_after_rounds=0, reset_optimizer=True, local_steps=3, save_client_models=False
+):
     from lerobot.policies.factory import make_policy_config
 
     policy = make_policy_config(
@@ -102,6 +104,7 @@ def make_cfg(root, output_dir, *, stop_after_rounds=0, reset_optimizer=True, loc
             stop_after_rounds=stop_after_rounds,
             reset_optimizer_each_round=reset_optimizer,
             client_weighting="uniform",
+            save_client_models=save_client_models,
         ),
         partition=PartitionConfig(strategy="iid", num_clients=2, seed=1),
     )
@@ -157,3 +160,29 @@ def test_resume_refuses_changed_settings(dataset_root, tmp_path):
         fl_train(make_cfg(dataset_root, out, stop_after_rounds=1))
     with pytest.raises(ValueError, match="fl.local_steps"):
         fl_train(make_cfg(dataset_root, out, local_steps=5))
+
+
+def test_client_models_are_the_pre_aggregation_models(dataset_root, tmp_path):
+    from lerobot.scripts.lerobot_fl_train import client_model_dir, fl_train
+
+    straight = tmp_path / "straight"
+    fl_train(make_cfg(dataset_root, straight))
+    # Switched on only when resuming: saving client models is not part of the run's identity.
+    out = tmp_path / "clients"
+    with pytest.raises(TrainingInterrupted):
+        fl_train(make_cfg(dataset_root, out, stop_after_rounds=1))
+    fl_train(make_cfg(dataset_root, out, save_client_models=True))
+
+    a, b = final_weights(straight), final_weights(out)
+    assert all(torch.equal(a[k], b[k]) for k in a), "saving client models changed the run"
+    saved = sorted(p.relative_to(out).as_posix() for p in (out / "client_checkpoints").glob("*/*"))
+    assert saved == [f"client_checkpoints/{r}/client_{c}" for r in ("000002", "000004") for c in (0, 1)]
+    assert not list((out / "client_checkpoints").rglob("*.tmp"))
+
+    # FedAvg, server lr 1, two clients weighted equally: the global model is their mean, so these
+    # are the models as uploaded, before averaging.
+    clients = [load_file(client_model_dir(out, "000004", c) / "model.safetensors") for c in (0, 1)]
+    assert any(not torch.equal(clients[0][k], clients[1][k]) for k in b)
+    for k in b:
+        if b[k].is_floating_point():
+            torch.testing.assert_close(b[k], (clients[0][k] + clients[1][k]) / 2, atol=1e-5, rtol=1e-5)

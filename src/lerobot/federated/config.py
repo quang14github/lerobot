@@ -123,6 +123,12 @@ class FederatedConfig:
     stop_after_rounds: int = 0
     # Resume even when settings that define the run differ from the saved state.
     allow_config_change: bool = False
+    # At every global checkpoint round, also save each participating client's local model as it is
+    # just before aggregation (after its local steps, before its delta is averaged), to
+    # `output_dir/client_checkpoints/<round>/client_<id>/pretrained_model`. Evaluating a client's
+    # model and the global model of the same round on that client's tasks measures what
+    # aggregation costs (or gains) each client. Saving only: the run computes the same thing.
+    save_client_models: bool = False
     # After setup, run one forward/backward on a few samples and list trainable parameters that
     # get no gradient (written to grad_audit.json). Costs one extra step; for smoke tests.
     audit_gradients: bool = False

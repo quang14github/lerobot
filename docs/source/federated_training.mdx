@@ -199,6 +199,12 @@ Each run also writes `client_losses.csv` (every client's loss per round), `round
 spread, update norm, LR, steps/s, peak GPU and host memory), `checkpoints.csv` (the LR at every
 checkpoint) and `manifest.json` (each client's episodes and each task's share at each client).
 
+To see what aggregation costs each client, pass `--fl.save_client_models=true`: at every checkpoint
+round, each participating client's local model is also saved just before aggregation, to
+`client_checkpoints/<round>/client_<id>/pretrained_model`. Evaluate it on that client's tasks and
+compare with the global checkpoint of the same round. The option only writes files, so a run can be
+resumed with it switched on or off.
+
 ## Current limitations
 
 - Single process only — no `torchrun`, no FSDP. Multi-GPU would parallelize *clients*, which is
