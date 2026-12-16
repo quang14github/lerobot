@@ -28,6 +28,8 @@ sys.path.insert(0, str(STUDY_DIR))
 
 import collect_results  # noqa: E402
 import grid  # noqa: E402
+import part_swap  # noqa: E402
+import repair  # noqa: E402
 
 
 @pytest.fixture
@@ -330,3 +332,110 @@ def test_client_eval_refuses_unknown_values(monkeypatch, tmp_path):
     monkeypatch.setenv("CLIENT_EVAL", "saved")
     with pytest.raises(ValueError, match="save"):
         _settings_with_tasks(monkeypatch, tmp_path, "", "libero_object")
+
+
+def _part_swap_weights(value):
+    prefix = "base_model.model.model."
+    vlm = f"{prefix}vlm_with_expert.vlm.model."
+    return {
+        f"{vlm}vision_model.encoder.layers.0.mlp.fc1.lora_A.weight": value,
+        f"{vlm}vision_model.encoder.layers.0.mlp.fc1.lora_B.weight": value,
+        f"{vlm}text_model.layers.0.mlp.up_proj.lora_A.weight": value,
+        f"{prefix}vlm_with_expert.lm_expert.layers.0.mlp.up_proj.lora_B.weight": value,
+        f"{prefix}state_proj.weight": value,
+        f"{prefix}action_time_mlp_in.bias": value,
+    }
+
+
+def test_part_swap_takes_each_part_whole_from_its_source():
+    mixed = part_swap.mix_weights("CFPC", {k: _part_swap_weights(k) for k in "CFP"})
+    assert list(mixed.values()) == ["C", "C", "F", "P", "C", "C"]
+    with pytest.raises(ValueError, match="no known part"):
+        part_swap.part_of("base_model.model.model.something_new.weight")
+
+
+def test_part_swap_model_sets():
+    assert part_swap.model_set("knockout") == ["CCCC", "PCCC", "CPCC", "CCPC", "CCCP"]
+    addback = part_swap.model_set("addback")
+    assert addback[0] == "PPPP" and [m.index("C") for m in addback[1:]] == [0, 1, 2, 3]
+    assert all(m.count("P") == 3 for m in addback[1:])
+    grid = part_swap.model_set("grid")
+    assert len(set(grid)) == 16 and grid[0] == "FFFF" and grid[-1] == "CCCC"
+    with pytest.raises(SystemExit):
+        part_swap.model_set("CCXC")
+
+
+def test_part_swap_effects_separate_single_parts_from_pairs():
+    # Success needs the expert from C; final distance only improves when V and L both come from C.
+    rows = {
+        m: {(0, s): {"success": m[2] == "C", "dist": -8.0 if m[:2] == "CC" else 0.0} for s in range(3)}
+        for m in part_swap.mixes("F", "C")
+    }
+    success = part_swap.effects(rows, "F", "C", "success")
+    assert success["E"] == (1.0, 0.0)
+    assert all(v == (0.0, 0.0) for k, v in success.items() if k != "E")
+    dist = part_swap.effects(rows, "F", "C", "dist")
+    # Alone each changes nothing, together -8: the extra of doing both is -8.
+    assert dist["VxL"][0] == -8.0 and dist["V"][0] == dist["L"][0] == -4.0
+    assert dist["VxE"][0] == 0.0
+
+
+def test_part_swap_skips_a_line_cut_short(tmp_path):
+    path = tmp_path / "5.jsonl"
+    path.write_text('{"state": 40, "success": true}\n{"state": 41, "succ')
+    assert list(part_swap.read_episodes(path)) == [40]
+
+
+def test_part_swap_refuses_to_mix_checkpoints(tmp_path):
+    part_swap.check_protocol(tmp_path, {"checkpoint_C": "/a", "checkpoint_F": None, "seed": 1})
+    part_swap.check_protocol(tmp_path, {"checkpoint_C": "/a", "checkpoint_F": "/f", "seed": 1})
+    with pytest.raises(SystemExit, match="other settings"):
+        part_swap.check_protocol(tmp_path, {"checkpoint_C": "/b", "checkpoint_F": None, "seed": 1})
+
+
+class _Policy:
+    """Named parameters like the LoRA policy's: frozen base weights and trainable parts."""
+
+    def __init__(self):
+        import torch
+
+        self.params = {
+            name: torch.nn.Parameter(torch.zeros(2), requires_grad="lora" in name or "default" in name)
+            for name in (
+                "vlm.model.vision_model.encoder.layers.0.mlp.fc1.base_layer.weight",
+                "vlm.model.vision_model.encoder.layers.0.mlp.fc1.lora_A.default.weight",
+                "vlm.model.text_model.layers.0.mlp.up_proj.lora_B.default.weight",
+                "vlm_with_expert.lm_expert.layers.0.mlp.up_proj.lora_A.default.weight",
+                "model.state_proj.original_module.weight",
+                "model.state_proj.modules_to_save.default.weight",
+            )
+        }
+
+    def named_parameters(self):
+        return self.params.items()
+
+
+def test_repair_trains_only_the_chosen_parts():
+    policy = _Policy()
+    counts = repair.freeze_other_parts(policy, repair.RUNS["expert_proj"])
+    assert counts == {"vision": 0, "language": 0, "expert": 2, "proj": 2}
+    trainable = [n for n, p in policy.named_parameters() if p.requires_grad]
+    assert len(trainable) == 2 and "lm_expert" in trainable[0] and "modules_to_save" in trainable[1]
+    with pytest.raises(RuntimeError, match="nothing to train"):
+        repair.freeze_other_parts(policy, ("vision",))  # already frozen
+
+
+def test_repair_refuses_to_mix_settings(tmp_path):
+    repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 5000})
+    repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 5000})
+    with pytest.raises(SystemExit, match="steps differ"):
+        repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 9000})
+
+
+def test_repair_compares_the_same_episodes():
+    a = {(3, s): {"success": True} for s in range(8)}
+    b = {(3, s): {"success": s >= 6} for s in range(10)}  # two more episodes than `a`
+    n, points, half, p = repair.paired(a, b)
+    assert (n, points) == (8, 75.0)
+    assert p == pytest.approx(2 / 2**6) and 0 < half < 75
+    assert repair.paired(a, a)[1:] == (0.0, 0.0, 1.0)
