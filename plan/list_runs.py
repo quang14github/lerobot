@@ -16,7 +16,7 @@ from pathlib import Path
 ADAPTER = "adapter_model.safetensors"
 SPATIAL = "libspatial_smolvla_lora_"
 FEDERATED = f"{SPATIAL}taskdisjoint_5c_r200_ls250_bs64_uni_clients/fed-lora-taskdisjoint-s1000-p1"
-CENTRALIZED = f"{SPATIAL}pooled_r200x250x5_bs64/cen-lora-s1000"
+CENTRALIZED = f"{SPATIAL}pooled_r200x250x5_bs64_clients/cen-lora-s1000"
 # The delay test needs one checkpoint of each run per 20 rounds (25,000 centralized steps).
 NEEDED = {FEDERATED: range(20, 201, 20), CENTRALIZED: range(25_000, 250_001, 25_000)}
 # md5 of the adapters on the laptop, whose round or step was not recorded.

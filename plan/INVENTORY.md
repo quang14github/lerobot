@@ -196,6 +196,15 @@ matches the federated run on:
 One difference by design: the centralized arm keeps its AdamW state, while federated clients reset
 theirs every round (REPORT.md, issue 4).
 
+**Update 2026-12-17, from `list_runs.py` on Boole:**
+
+- Federated run: all 10 checkpoints (rounds 20 to 200) are there, each with its 5 client models.
+- Centralized run: the folder above is not on Boole. The one there is
+  `libspatial_smolvla_lora_pooled_r200x250x5_bs64_clients/cen-lora-s1000`, with 7 of 10 checkpoints
+  (25,000 to 175,000) and not complete. Same data, seed, batch size and planned steps.
+- So the laptop's C copy comes from a run that is not on Boole, or no longer is.
+- No evaluation of either run is listed there.
+
 ## 5. Older runs from `noniid.sh`
 
 `noniid.sh` never went through `vla_study.py`. In every one of its 15 committed versions

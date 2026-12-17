@@ -28,7 +28,9 @@ mkdir -p "$OUT"
 source "$HOME/miniforge3/bin/activate" "${CONDA_ENV:-lerobot}" || exit 1
 # The environment's lerobot is an editable install of another checkout: put this one first.
 export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-# sbatch passes on the submitting shell's variables. Drop the study's settings (~/vla_env.sh).
+# ~/vla_env.sh holds the user's rendering settings. It also sets the full study's settings, which this
+# test must not use.
+[ -f "$HOME/vla_env.sh" ] && source "$HOME/vla_env.sh"
 unset ROUNDS LOCAL_STEPS NUM_CLIENTS BATCH_SIZE SAVE_EVERY SEEDS PARTITION_SEEDS BENCHMARKS TASKS TAG \
   RUN_FEDERATED RUN_CENTRALIZED NUM_WORKERS CEN_NUM_WORKERS CLIENT_WEIGHTING CLIENT_OPT_STATE \
   DEVICE EVAL_DEVICE EVAL_EPISODES EVAL_SEED CLIENT_EVAL CLIENT_EVAL_EPISODES STUDY_ROOT \
@@ -42,30 +44,6 @@ path = pathlib.Path(lerobot.__file__).resolve()
 print("lerobot from", path, "| torch", torch.__version__, "| cuda", torch.cuda.is_available())
 raise SystemExit(0 if path.is_relative_to(pathlib.Path.cwd() / "src") and torch.cuda.is_available() else 1)
 PY
-
-# LIBERO renders through EGL. Which EGL device works differs between nodes (on gpu0 only Mesa's, number
-# 2), so try them. robosuite refuses a device number that is not in CUDA_VISIBLE_DEVICES, so that has
-# to be unset, which is only safe when this job cannot see anyone else's GPU.
-# SMOKE_GL=glx skips this, to try the script on a WSL laptop.
-unset MUJOCO_GL MUJOCO_EGL_DEVICE_ID PYOPENGL_PLATFORM
-if [ -n "$SMOKE_GL" ]; then
-  export MUJOCO_GL="$SMOKE_GL"
-else
-  [ "$(nvidia-smi -L | wc -l)" = 1 ] || { echo "More than one GPU is visible, stopping."; exit 1; }
-  unset CUDA_VISIBLE_DEVICES
-  export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl
-  for id in 0 1 2 3 4 5 6 7; do
-    if MUJOCO_EGL_DEVICE_ID=$id timeout 60 python -c "
-from robosuite.renderers.context.egl_context import EGLGLContext
-from OpenGL import GL
-EGLGLContext(64, 64).make_current()
-print('EGL device $id:', GL.glGetString(GL.GL_RENDERER).decode())" 2>>"$OUT/egl_probe.log"; then
-      export MUJOCO_EGL_DEVICE_ID=$id
-      break
-    fi
-  done
-  [ -n "$MUJOCO_EGL_DEVICE_ID" ] || { echo "No EGL device works, see $OUT/egl_probe.log"; exit 1; }
-fi
 
 echo "== 1. runs on this machine"
 python plan/list_runs.py "$MAIN_REPO/outputs" --find-copies >"$OUT/runs.md" 2>"$OUT/runs.err"
