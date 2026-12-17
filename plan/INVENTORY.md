@@ -131,7 +131,7 @@ All of these come from Boole. The `train_config.json` inside each one gives its 
 | `models/libspatial_fed_s1000_client4` | same run, client 4 | client model before aggregation | holds Spatial tasks 3 and 6 | same | **not recorded** | `lerobot/smolvla_base` | c8159382… |
 | `models/libspatial_cen_s1000` (C) | `libspatial_smolvla_lora_pooled_r200x250x5_bs64/cen-lora-s1000` | centralized | LIBERO-Spatial, all 10 (432 episodes) | 250,000 steps, seed 1000 | **not recorded**; your "lastcp" archive, assumed 250,000 | `lerobot/smolvla_base` | c6d434b0… |
 | (archive only) `Downloads/libspatial-t5_…_pooled_r100x50x5_bs64_cen-lora-s1000.tar.gz` | `libspatial-t5_smolvla_lora_pooled_r100x50x5_bs64/cen-lora-s1000` | centralized, task 5 only | LIBERO-Spatial task 5 (39 episodes) | 25,000 steps, seed 1000 | not recorded | `lerobot/smolvla_base` | — |
-| `repair/{all,language,vision,expert_proj,lang_expert_proj}` | (trained from F) | F + 5,000 pooled steps on some parts | LIBERO-Spatial | checkpoints 1,000 to 5,000, every 1,000 | — | — | — |
+| `repair/{all,language,vision,expert_proj,lang_expert_proj}` | (trained from F) | F + 5,000 pooled steps on some parts | LIBERO-Spatial | checkpoints 1,000 to 5,000, every 1,000; since the cleanup only in `Downloads/repair.zip` | — | — | — |
 | `part_swap/{screen,main}` | (evaluations only) | — | Spatial tasks 3, 4, 8 | — | — | — | — |
 | `vla_study/smoke/*` | (smoke tests, batch 8, 2–4 rounds) | both arms | LIBERO-Object, MT10 `reach-v3` | — | — | — | — |
 
