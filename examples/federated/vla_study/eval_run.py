@@ -11,7 +11,8 @@ starting states. Both are recorded in result.json, and collect_results.py refuse
       --out <run>/eval/round_0200 --device cuda
 
 Writes <out>/eval_info.json (LeRobot's full eval output) and <out>/result.json (per-task success
-rates, timing and protocol). Exit code 0 only when both were written.
+rates, timing and protocol). Exit code 0 only when both were written. With --episode-log, also one line
+of raw quantities per LIBERO episode (see episode_log.py).
 """
 
 import argparse
@@ -60,7 +61,20 @@ def main() -> int:
     ap.add_argument("--tasks", default="", help="comma-separated task keys (default: all ten)")
     ap.add_argument("--videos", type=int, default=0, help="episodes to render to video")
     ap.add_argument("--amp", action="store_true", help="bf16 autocast for inference (default float32)")
+    ap.add_argument("--episode-log", action="store_true", help="LIBERO: log every episode to episodes.jsonl")
+    ap.add_argument(
+        "--episode-videos", action="store_true", help="with --episode-log: save every episode's video"
+    )
+    ap.add_argument(
+        "--seed-per-episode",
+        action="store_true",
+        help="with --episode-log: the same sampling noise in episode k for every model (changes outcomes)",
+    )
     args = ap.parse_args()
+    if args.episode_log and (args.batch_size != 1 or not args.benchmark.startswith("libero")):
+        ap.error("--episode-log needs a LIBERO benchmark and --batch-size 1")
+    if (args.episode_videos or args.seed_per_episode) and not args.episode_log:
+        ap.error("--episode-videos and --seed-per-episode need --episode-log")
 
     _set_render_backend(args.device, args.benchmark)
     if args.device == "cpu":
@@ -120,8 +134,19 @@ def main() -> int:
     load_s = time.time() - start
 
     amp = torch.autocast(device_type=torch.device(args.device).type) if args.amp else contextlib.nullcontext()
+    log = contextlib.nullcontext()
+    if args.episode_log:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from episode_log import log_episodes
+
+        log = log_episodes(
+            out,
+            identity={"checkpoint": str(ckpt), "suite": args.benchmark, "eval_seed": args.seed},
+            videos=args.episode_videos,
+            seed_per_episode=args.seed_per_episode,
+        )
     rollout_start = time.time()
-    with torch.no_grad(), amp:
+    with torch.no_grad(), amp, log:
         info = eval_policy_all(
             envs=envs,
             policy=policy,
@@ -166,6 +191,8 @@ def main() -> int:
             "batch_size": args.batch_size,
             "n_action_steps": args.n_action_steps,
             "amp": args.amp,
+            # Only when set, so that earlier results still count as the same protocol.
+            **({"seed_per_episode": True} if args.seed_per_episode else {}),
         },
         "timing": {
             "load_s": round(load_s, 1),

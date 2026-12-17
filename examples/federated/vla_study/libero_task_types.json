@@ -1,0 +1,133 @@
+{
+  "_comment": "Task type of every LIBERO task the study evaluates. pick_and_place: one object is grasped, carried and released, so the stages reach, grasp, carry and place apply. other: only reach, contact with the part that has to move, and success are reported. Read by episode_report.py; edit the type here to change it, no new rollouts are needed.",
+  "libero_spatial": {
+    "0": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl between the plate and the ramekin and place it on the plate"
+    },
+    "1": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl next to the ramekin and place it on the plate"
+    },
+    "2": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl from table center and place it on the plate"
+    },
+    "3": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl on the cookie box and place it on the plate"
+    },
+    "4": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate"
+    },
+    "5": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl on the ramekin and place it on the plate"
+    },
+    "6": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl next to the cookie box and place it on the plate"
+    },
+    "7": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl on the stove and place it on the plate"
+    },
+    "8": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl next to the plate and place it on the plate"
+    },
+    "9": {
+      "type": "pick_and_place",
+      "instruction": "pick up the black bowl on the wooden cabinet and place it on the plate"
+    }
+  },
+  "libero_object": {
+    "0": {
+      "type": "pick_and_place",
+      "instruction": "pick up the alphabet soup and place it in the basket"
+    },
+    "1": {
+      "type": "pick_and_place",
+      "instruction": "pick up the cream cheese and place it in the basket"
+    },
+    "2": {
+      "type": "pick_and_place",
+      "instruction": "pick up the salad dressing and place it in the basket"
+    },
+    "3": {
+      "type": "pick_and_place",
+      "instruction": "pick up the bbq sauce and place it in the basket"
+    },
+    "4": {
+      "type": "pick_and_place",
+      "instruction": "pick up the ketchup and place it in the basket"
+    },
+    "5": {
+      "type": "pick_and_place",
+      "instruction": "pick up the tomato sauce and place it in the basket"
+    },
+    "6": {
+      "type": "pick_and_place",
+      "instruction": "pick up the butter and place it in the basket"
+    },
+    "7": {
+      "type": "pick_and_place",
+      "instruction": "pick up the milk and place it in the basket"
+    },
+    "8": {
+      "type": "pick_and_place",
+      "instruction": "pick up the chocolate pudding and place it in the basket"
+    },
+    "9": {
+      "type": "pick_and_place",
+      "instruction": "pick up the orange juice and place it in the basket"
+    }
+  },
+  "libero_goal": {
+    "0": {
+      "type": "other",
+      "instruction": "open the middle drawer of the cabinet",
+      "note": "opens a drawer"
+    },
+    "1": {
+      "type": "pick_and_place",
+      "instruction": "put the bowl on the stove"
+    },
+    "2": {
+      "type": "pick_and_place",
+      "instruction": "put the wine bottle on top of the cabinet"
+    },
+    "3": {
+      "type": "other",
+      "instruction": "open the top drawer and put the bowl inside",
+      "note": "REVIEW: two steps. The bowl is picked and placed, but only after the drawer is opened, which LIBERO's goal does not mention. The stages cannot describe a failure at the drawer."
+    },
+    "4": {
+      "type": "pick_and_place",
+      "instruction": "put the bowl on top of the cabinet"
+    },
+    "5": {
+      "type": "other",
+      "instruction": "push the plate to the front of the stove",
+      "note": "pushes the plate, it need not be lifted"
+    },
+    "6": {
+      "type": "pick_and_place",
+      "instruction": "put the cream cheese in the bowl"
+    },
+    "7": {
+      "type": "other",
+      "instruction": "turn on the stove",
+      "note": "turns a knob"
+    },
+    "8": {
+      "type": "pick_and_place",
+      "instruction": "put the bowl on the plate"
+    },
+    "9": {
+      "type": "pick_and_place",
+      "instruction": "put the wine bottle on the rack"
+    }
+  }
+}
