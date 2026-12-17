@@ -166,18 +166,13 @@ is your instruction from 2026-12-15.
 | `libspatial-t5_…/cen-lora-s1000` | every 5,000 steps to 25,000 | — |
 | Object (gpu0) and other runs from `~/vla_env.sh` | unknown | unknown |
 
-### 3.3 Command to fill this in on Boole (read-only)
+### 3.3 Filling this in on Boole
 
-Run this on gpu0 or gpu1 from `~/dev/lerobot`. It only reads files.
-
-```bash
-for r in outputs/vla_study/studies/*/*/; do
-  t=$r/train; c=$(ls -d $t/checkpoints/[0-9]* 2>/dev/null | xargs -n1 basename | tr '\n' ' ')
-  k=$(ls $t/client_checkpoints 2>/dev/null | tr '\n' ' ')
-  p=$(python -c "import json,glob;f=sorted(glob.glob('$t/checkpoints/*/pretrained_model/train_config.json'));c=json.load(open(f[-1])) if f else {};fl=c.get('fl') or {};print(c.get('policy',{}).get('pretrained_path'),'seed',c.get('seed'),'rounds',fl.get('rounds'),'ls',fl.get('local_steps'),'steps',c.get('steps'))" 2>/dev/null)
-  echo "$r | ckpts: $c | clients: $k | $p"
-done > ~/run_inventory.txt; cat ~/run_inventory.txt
-```
+`plan/list_runs.py` lists every run under an outputs folder: settings, checkpoints, client models,
+which tasks each client holds, and evaluations. It also finds which round or step the laptop's copies
+come from. It only reads. The smoke job (`plan/slurm/smoke.sbatch`) runs it and writes
+`outputs/precision_study/smoke_<job id>/runs.md`. (This replaces a shell one-liner that was never
+tested.)
 
 ## 4. Matching centralized run
 
@@ -282,3 +277,9 @@ It should be `null`.
    screen gave F 66/100 against C 85/100 (Spatial, states 40–49). In the repair baselines, tasks 3,
    4 and 8 over states 0–39 gave F 87/120 against C 106/120. I have not seen the source of the
    67/80 numbers.
+5. **The renderer changes outcomes.** On this laptop I ran the same six episodes (federated checkpoint,
+   Spatial task 6, states 0-5) twice with GPU rendering and twice with CPU rendering (Mesa llvmpipe).
+   Repeats were identical, but state 1 failed on the GPU and succeeded on the CPU. So paired comparisons
+   are only valid when every model is evaluated on the same machine with the same renderer. Phase C
+   must compare old and new evaluations that way, and Phase D must not split its checkpoints across
+   machines. Results are in `outputs/precision_study/render_check/`.
