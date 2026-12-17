@@ -6,7 +6,17 @@ Written 2026-12-17 on `plan/precision-study`. **Carried out the same day, with t
   `archive/`; see [archive/README.md](../archive/README.md).
 - **Kept from `repair.py`:** the paired comparison `paired`, with its test. It is now in `part_swap.py`,
   because Phase D needs it.
-- **Left in place:** the 11 upstream example folders, `part_swap.py`, and everything in `outputs/`.
+- **Left in place:** the 11 upstream example folders and `part_swap.py`.
+- **`outputs/` on this laptop:** cleaned at your request.
+  - Removed: `repair.zip` and the repair checkpoints (both are in `Downloads/repair.zip`, checked file
+    by file), and the weights and resume state of the old smoke tests.
+  - Kept: all of `models/` and `part_swap/`, the repair evaluations, logs and report, and the smoke
+    tests' summaries, logs and evaluations.
+- **Smoke test, run on this laptop (not on Boole, not through Slurm):** passed. It trained 2 federated
+  rounds of 3 steps at batch 4. All 592 trainable tensors got a gradient. The global and client models
+  were evaluated. Two evaluation episodes of the federated checkpoint on Spatial task 6 gave the same
+  outcomes as the earlier evaluation (success, failure). Logs are in
+  `outputs/precision_study/smoke_phase_b/`.
 
 The rest of this file is the proposal as it was before those decisions. It still lists `repair.py`
 under Keep.
