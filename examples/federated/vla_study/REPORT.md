@@ -161,8 +161,8 @@ client, final code. Sizes are real; speeds are not representative of an A100 at 
     laptop's 12 GB, so run `study.py bench-workers` on the training GPU.
   - evaluation speed on a headless Linux machine (`study.py bench-eval`).
 
-**The planned grid at an estimated 1.2 steps/s** (`throughput.py` replaces it with the measured
-rate):
+**The planned grid at an estimated 1.2 steps/s** (the archived `throughput.py` replaces it with the
+measured rate):
 
 | | per run | Phase 1 (24 runs) | Phase 2 (24 runs) |
 |---|---|---|---|
@@ -180,8 +180,8 @@ Time scales with rounds x local steps:
    steps/s for LoRA SmolVLA on an A100, Phase 1 (24 runs) is about 1,400 GPU-hours, roughly 58 days
    on one GPU, and Phase 2 adds as much again. This is an estimate: the measured rate for SmolVLA
    with only its action expert trained was 1.9-2.4 steps/s. Run `study.py bench-workers` on the
-   training GPU, then `throughput.py`, which gives the real figure and the options to reduce
-   `ROUNDS` or `LOCAL_STEPS`.
+   training GPU, then the archived `throughput.py`, which gives the real figure and the options to
+   reduce `ROUNDS` or `LOCAL_STEPS`.
 2. **Deviations from published recipes**, approved and reported: the LR schedule is stretched to
    each arm's budget, and evaluation replans every 10 actions.
 3. **LoRA learning rate.** LeRobot's PEFT guide suggests about 10x the full fine-tuning LR for

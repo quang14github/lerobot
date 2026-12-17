@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Turn the benchmark and smoke-test outputs into the study's throughput report.
 
-  python examples/federated/vla_study/throughput.py [STUDY_ROOT] > throughput.md
+  python archive/examples/federated/vla_study/throughput.py [STUDY_ROOT] > throughput.md
 
 Reads $STUDY_ROOT/bench/results/*.json (study.py bench-workers), $STUDY_ROOT/bench/eval/*/
 result.json (study.py bench-eval) and $STUDY_ROOT/smoke/*/summaries/*.json (study.py smoke). A
@@ -15,7 +15,8 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Archived: grid.py stayed in the study folder.
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "examples" / "federated" / "vla_study"))
 import grid  # noqa: E402
 
 # Earlier federated studies on an A100 80GB (logged to Weights & Biases): SmolVLA with only its action

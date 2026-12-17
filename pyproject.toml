@@ -482,6 +482,7 @@ ignore = [
 "tests/**" = ["D"]
 "examples/**" = ["D"]
 "benchmarks/**" = ["D"]
+"archive/**" = ["D"]
 "scripts/**" = ["D"]
 "setup.py" = ["D"]
 "src/lerobot/templates/**" = ["D"]

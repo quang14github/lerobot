@@ -12,33 +12,34 @@ freezes the rest; the one that closes most of the gap between F and C points to 
   vision            the vision LoRA
   lang_expert_proj  everything but the vision LoRA
 
-  python examples/federated/vla_study/repair.py train  --start FED/pretrained_model
-  python examples/federated/vla_study/repair.py status
-  python examples/federated/vla_study/repair.py eval   --federated FED/pretrained_model \
+  python archive/examples/federated/vla_study/repair.py train  --start FED/pretrained_model
+  python archive/examples/federated/vla_study/repair.py status
+  python archive/examples/federated/vla_study/repair.py eval   --federated FED/pretrained_model \
       --centralized CEN/pretrained_model --baselines outputs/part_swap/main --parallel
-  python examples/federated/vla_study/repair.py report --baselines outputs/part_swap/main
+  python archive/examples/federated/vla_study/repair.py report --baselines outputs/part_swap/main
 
 All runs use the same data, batches, steps and learning-rate schedule; dataset, episodes, seed and
 batch size are read from F's own train_config.json. Every command can be stopped with Ctrl-C and
 rerun to continue. Training and evaluation can run on different machines: copy `--root` across
-(see README.md).
+(see archive/README.md).
 """
 
 import argparse
 import hashlib
 import json
-import math
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+# Archived: the scripts this one uses stayed in the study folder.
+REPO_ROOT = HERE.parents[3]
+STUDY_DIR = REPO_ROOT / "examples" / "federated" / "vla_study"
+sys.path.insert(0, str(STUDY_DIR))
 
 import part_swap  # noqa: E402
 
-REPO_ROOT = HERE.parents[2]
 DEFAULT_ROOT = REPO_ROOT / "outputs" / "repair"
 ADAPTER = "adapter_model.safetensors"
 
@@ -226,7 +227,7 @@ def roll_out(args: argparse.Namespace, out: Path, sources: list[str], models: li
     batches = [[t] for t in args.tasks] if args.parallel else [args.tasks]
     cmds = [
         [
-            *[sys.executable, str(HERE / "part_swap.py"), "run", *sources, "--models", *models],
+            *[sys.executable, str(STUDY_DIR / "part_swap.py"), "run", *sources, "--models", *models],
             *["--benchmark", args.benchmark, "--tasks", *map(str, tasks)],
             *["--n-episodes", str(args.n_episodes), "--device", args.device, "--out", str(out)],
         ]
@@ -283,20 +284,6 @@ def evaluate(args: argparse.Namespace) -> int:
 # --------------------------------------------------------------------------------------------
 # Report
 # --------------------------------------------------------------------------------------------
-def paired(a: dict, b: dict, metric: str = "success") -> tuple[int, float, float, float]:
-    """a minus b over the episodes both have: (count, points, 95% half-width, exact McNemar p)."""
-    shared = a.keys() & b.keys()
-    diffs = [int(a[k][metric]) - int(b[k][metric]) for k in shared]
-    n, up, down = len(diffs), diffs.count(1), diffs.count(-1)
-    if not n:
-        return 0, math.nan, math.nan, math.nan
-    mean = (up - down) / n
-    half = 1.96 * math.sqrt(((up + down) / n - mean**2) / n)
-    flips = up + down
-    p = min(1.0, 2 * sum(math.comb(flips, i) for i in range(min(up, down) + 1)) / 2**flips)
-    return n, 100 * mean, 100 * half, p
-
-
 def report(args: argparse.Namespace) -> int:
     s = load_settings(args.root)
     f = episodes(args.baselines / "FFFF", args.tasks, args.n_episodes)
@@ -322,10 +309,10 @@ def report(args: argparse.Namespace) -> int:
             tasks.append(f"{sum(wins)}/{len(wins)}")
         change = p_value = closed = ""
         if eps is not f:
-            _, points, half, p = paired(eps, f)
+            _, points, half, p = part_swap.paired(eps, f)
             change, p_value = f"{points:+.0f} ± {half:.0f}", f"{p:.2g}"
             # The gap on the episodes this model has, so that unfinished runs compare like with like.
-            gap = paired({k: c[k] for k in c.keys() & eps.keys()}, f)[1]
+            gap = part_swap.paired({k: c[k] for k in c.keys() & eps.keys()}, f)[1]
             closed = f"{100 * points / gap:.0f}%" if gap > 0 else "-"
         print(
             f"| {name} | {step} | {len(eps)} | {rate['reach']:.0f} | {rate['grasp']:.0f} "

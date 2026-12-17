@@ -1,6 +1,15 @@
 # Phase B cleanup proposal
 
-Written 2026-12-17 on `plan/precision-study`. **Nothing has been moved.** This waits for your approval.
+Written 2026-12-17 on `plan/precision-study`. **Carried out the same day, with these decisions:**
+
+- **Archived:** `throughput.py` and `repair.py`, with two of the three `repair.py` tests. They still run from
+  `archive/`; see [archive/README.md](../archive/README.md).
+- **Kept from `repair.py`:** the paired comparison `paired`, with its test. It is now in `part_swap.py`,
+  because Phase D needs it.
+- **Left in place:** the 11 upstream example folders, `part_swap.py`, and everything in `outputs/`.
+
+The rest of this file is the proposal as it was before those decisions. It still lists `repair.py`
+under Keep.
 
 ## Summary
 

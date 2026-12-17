@@ -29,7 +29,6 @@ sys.path.insert(0, str(STUDY_DIR))
 import collect_results  # noqa: E402
 import grid  # noqa: E402
 import part_swap  # noqa: E402
-import repair  # noqa: E402
 
 
 @pytest.fixture
@@ -393,49 +392,10 @@ def test_part_swap_refuses_to_mix_checkpoints(tmp_path):
         part_swap.check_protocol(tmp_path, {"checkpoint_C": "/b", "checkpoint_F": None, "seed": 1})
 
 
-class _Policy:
-    """Named parameters like the LoRA policy's: frozen base weights and trainable parts."""
-
-    def __init__(self):
-        import torch
-
-        self.params = {
-            name: torch.nn.Parameter(torch.zeros(2), requires_grad="lora" in name or "default" in name)
-            for name in (
-                "vlm.model.vision_model.encoder.layers.0.mlp.fc1.base_layer.weight",
-                "vlm.model.vision_model.encoder.layers.0.mlp.fc1.lora_A.default.weight",
-                "vlm.model.text_model.layers.0.mlp.up_proj.lora_B.default.weight",
-                "vlm_with_expert.lm_expert.layers.0.mlp.up_proj.lora_A.default.weight",
-                "model.state_proj.original_module.weight",
-                "model.state_proj.modules_to_save.default.weight",
-            )
-        }
-
-    def named_parameters(self):
-        return self.params.items()
-
-
-def test_repair_trains_only_the_chosen_parts():
-    policy = _Policy()
-    counts = repair.freeze_other_parts(policy, repair.RUNS["expert_proj"])
-    assert counts == {"vision": 0, "language": 0, "expert": 2, "proj": 2}
-    trainable = [n for n, p in policy.named_parameters() if p.requires_grad]
-    assert len(trainable) == 2 and "lm_expert" in trainable[0] and "modules_to_save" in trainable[1]
-    with pytest.raises(RuntimeError, match="nothing to train"):
-        repair.freeze_other_parts(policy, ("vision",))  # already frozen
-
-
-def test_repair_refuses_to_mix_settings(tmp_path):
-    repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 5000})
-    repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 5000})
-    with pytest.raises(SystemExit, match="steps differ"):
-        repair.fix_settings(tmp_path, {"start_md5": "a", "steps": 9000})
-
-
-def test_repair_compares_the_same_episodes():
+def test_paired_comparison_uses_the_shared_episodes():
     a = {(3, s): {"success": True} for s in range(8)}
     b = {(3, s): {"success": s >= 6} for s in range(10)}  # two more episodes than `a`
-    n, points, half, p = repair.paired(a, b)
+    n, points, half, p = part_swap.paired(a, b)
     assert (n, points) == (8, 75.0)
     assert p == pytest.approx(2 / 2**6) and 0 < half < 75
-    assert repair.paired(a, a)[1:] == (0.0, 0.0, 1.0)
+    assert part_swap.paired(a, a)[1:] == (0.0, 0.0, 1.0)

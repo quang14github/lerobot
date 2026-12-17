@@ -315,6 +315,20 @@ def wilson(k: int, n: int) -> tuple[float, float]:
     return 100 * (mid - half) / (1 + z * z / n), 100 * (mid + half) / (1 + z * z / n)
 
 
+def paired(a: dict, b: dict, metric: str = "success") -> tuple[int, float, float, float]:
+    """a minus b over the episodes both have: (count, points, 95% half-width, exact McNemar p)."""
+    shared = a.keys() & b.keys()
+    diffs = [int(a[k][metric]) - int(b[k][metric]) for k in shared]
+    n, up, down = len(diffs), diffs.count(1), diffs.count(-1)
+    if not n:
+        return 0, math.nan, math.nan, math.nan
+    mean = (up - down) / n
+    half = 1.96 * math.sqrt(((up + down) / n - mean**2) / n)
+    flips = up + down
+    p = min(1.0, 2 * sum(math.comb(flips, i) for i in range(min(up, down) + 1)) / 2**flips)
+    return n, 100 * mean, 100 * half, p
+
+
 def effects(rows: dict[str, dict], a: str, b: str, metric: str) -> dict[str, tuple[float, float]]:
     """Factorial effects of taking parts from `b` instead of `a`: name -> (effect, 95% half-width).
 

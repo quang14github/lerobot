@@ -15,9 +15,7 @@ REPORT.md explains the settings.
 | `study.py` | the commands below |
 | `eval_run.py` | evaluates one checkpoint |
 | `collect_results.py` | builds `results.csv` from everything evaluated so far |
-| `throughput.py` | turns benchmark and smoke-test outputs into a throughput / GPU-hours report |
 | `part_swap.py` | swaps parts between trained models to find what federation damaged (see [Swapping parts](#swapping-parts-between-models)) |
-| `repair.py` | trains one part of a federated model at a time to find the part most worth fixing (see [Repairing one part](#repairing-one-part-at-a-time)) |
 
 Run every command from the repository root, in the environment where LeRobot is installed. It
 needs SmolVLA, PEFT, LIBERO and Meta-World:
@@ -83,16 +81,12 @@ parameters that receive no gradient; there should be none).
 ```bash
 python $S/study.py bench-workers               # steps/s for 1-4 workers per client, batch 64
 python $S/study.py bench-eval                  # evaluation episodes/hour on cuda and on cpu
-python $S/throughput.py > throughput.md
 ```
 
-`throughput.md` reports:
-- steps/s, GPU peak memory and RAM for each worker count;
-- disk per checkpoint;
-- evaluation episodes/hour on GPU and CPU;
-- the planned grid in GPU-hours, with options to reduce `ROUNDS` or `LOCAL_STEPS`.
+`bench-workers` writes steps/s, GPU peak memory and RAM for each worker count to
+`$STUDY_ROOT/bench/results/`, and `bench-eval` writes episodes/hour to `$STUDY_ROOT/bench/eval/`.
 
-Use it to set `NUM_WORKERS`, and to decide whether evaluation should run on the CPU.
+Use them to set `NUM_WORKERS`, and to decide whether evaluation should run on the CPU.
 
 ## 4. Phase 1: task-disjoint partition
 
@@ -241,45 +235,6 @@ $SWAP report --out outputs/part_swap/test
   federation did. A C part that improves F is evidence of damage in F's part; an F part that breaks C
   may only be a misfit.
 - **Resuming:** rerun the same command. Two terminals can share an `--out` with different `--tasks`.
-
-## Repairing one part at a time
-
-Parts of two separately trained models may not fit together, so `part_swap.py` cannot always tell
-which part federation damaged. `repair.py` starts from the federated model itself (F) and trains it
-briefly on the pooled data with only some parts trainable. The run that closes most of the gap to the
-centralized model (C) points to the part most worth fixing.
-
-| Run | Trains |
-|---|---|
-| `all` | every part: what this much training can repair at most |
-| `language`, `vision` | that LoRA |
-| `expert_proj` | the expert LoRA and the projections |
-| `lang_expert_proj` | everything but the vision LoRA |
-
-```bash
-# 1. on the training machine: five runs of 5,000 steps, resumable
-python $S/repair.py train --start FED/pretrained_model
-# 2. copy the two evaluated checkpoints of every run to the evaluation machine (about 1.7 GB)
-tar cf repair.tar -C outputs repair/repair.json $(cd outputs && ls -d repair/*/train/checkpoints/00{1,5}000/pretrained_model)
-tar xf repair.tar -C outputs
-# 3. there: F, C, then every run at step 5,000 and step 1,000, on tasks 3, 4 and 8 (40 episodes each)
-python $S/repair.py eval --federated FED/pretrained_model --centralized CEN/pretrained_model \
-  --baselines outputs/part_swap/main --parallel
-python $S/repair.py report --baselines outputs/part_swap/main
-```
-
-- **Comparable runs:** every run sees the same batches, steps and learning-rate schedule. The
-  episodes, seed and batch size come from F's own `train_config.json`. After each run, `train`
-  checks that the frozen parts are bit-identical to F.
-- **Settings:** `--steps`, `--save-every`, `--lr`, `--batch-size` define the runs and are fixed by the
-  first `train`; use another `--root` to try others. `--runs language vision` selects runs, for example
-  to train on two GPUs at once.
-- **Baselines:** `--baselines` is a `part_swap.py` output folder. `eval` reuses its F and C episodes
-  and adds the missing ones.
-- **Reading the report:** look at `all` first. If it does not improve F, the runs are too short (or
-  the learning rate is wrong) and the others say nothing. Compare the rest with `all` and with each
-  other at both steps. Differences below about 10 points are within the noise at 120 episodes. The
-  parts also differ in size, so a small part that repairs much is stronger evidence than a large one.
 
 ## Task subsets
 

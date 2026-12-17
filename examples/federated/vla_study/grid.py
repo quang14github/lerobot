@@ -59,7 +59,7 @@ PHASE_PARTITIONS = {1: ("taskdisjoint",), 2: ("iid", "sharedcore")}
 
 WEIGHTING_SHORT = {"uniform": "uni", "frames": "frm", "episodes": "epi"}
 
-# Optimizer steps per second at batch 64, used only for time estimates (throughput.py) until
+# Optimizer steps per second at batch 64, used only for time estimates until
 # `study.py bench-workers` measures it. SmolVLA with only its action expert trainable ran at
 # 1.9 (LIBERO) / 2.4 (Meta-World) steps/s on an A100 80GB; LoRA backpropagates through the whole
 # VLM, hence the lower guess.
