@@ -1,7 +1,16 @@
 # Phase A inventory
 
 Written 2026-12-17 on branch `plan/precision-study` (created from `federated-smolvla-lora` at
-611b4c5b). This file is the only change on the branch. Nothing else was edited, moved or run.
+611b4c5b).
+
+**Corrected later the same day.** The first version had these errors:
+- Section 6 said `part_swap.py` measures its final distance differently from LIBERO. It does not.
+- Section 6 gave LIBERO's height condition the wrong way round.
+- Section 3.1 said the repair runs had only checkpoints 1,000 and 2,000 here. All five are here.
+- Section 5 counted 16 versions of `noniid.sh`. There are 15.
+
+Added: the tasks each client holds (3.1), where the 3 cm rule applies (6), and evidence that a 3 cm
+reach threshold is too strict (6).
 
 ## 0. Read this first: what I could not check
 
@@ -13,7 +22,7 @@ Written 2026-12-17 on branch `plan/precision-study` (created from `federated-smo
 - **No run is called `federated_200rounds_seed1000`.** The study tooling names runs
   `<study>/<run>`. The run that matches the description (LIBERO-Spatial, 200 rounds, seed 1000) is
   `outputs/vla_study/studies/libspatial_smolvla_lora_taskdisjoint_5c_r200_ls250_bs64_uni_clients/fed-lora-taskdisjoint-s1000-p1`
-  on Boole. I use that run as `federated_200rounds_seed1000` below. **Please confirm.**
+  on Boole. You confirmed this on 2026-12-17.
 - **Slurm.** On 2026-11-08 you had the Slurm tooling removed from this branch ("I want the code to be
   universal"). Since then you have run the study in a terminal inside an interactive allocation on
   gpu0. The plan now asks for batch jobs. My suggestion: keep every tool a plain terminal command, and
@@ -118,17 +127,29 @@ All of these come from Boole. The `train_config.json` inside each one gives its 
 | Local folder | Boole run (`outputs/vla_study/studies/…`) | Arm | Suite / tasks | Rounds × local steps, seed | Round of this copy | `pretrained_path` | adapter md5 |
 |---|---|---|---|---|---|---|---|
 | `models/libspatial_fed_s1000` (F) | `libspatial_smolvla_lora_taskdisjoint_5c_r200_ls250_bs64_uni_clients/fed-lora-taskdisjoint-s1000-p1` | federated, task-disjoint, uniform, partition seed 1 | LIBERO-Spatial, all 10 (432 episodes) | 200 × 250, seed 1000 | **not recorded** (assumed 200) | `lerobot/smolvla_base` | dd0237ff… |
-| `models/libspatial_fed_s1000_client3` | same run, client 3 | client model before aggregation | its 2 tasks (not recorded locally) | same | **not recorded** | `lerobot/smolvla_base` | c52dcb21… |
-| `models/libspatial_fed_s1000_client4` | same run, client 4 | client model before aggregation | its 2 tasks (not recorded locally) | same | **not recorded** | `lerobot/smolvla_base` | c8159382… |
+| `models/libspatial_fed_s1000_client3` | same run, client 3 | client model before aggregation | holds Spatial tasks 5 and 9 | same | **not recorded** | `lerobot/smolvla_base` | c52dcb21… |
+| `models/libspatial_fed_s1000_client4` | same run, client 4 | client model before aggregation | holds Spatial tasks 3 and 6 | same | **not recorded** | `lerobot/smolvla_base` | c8159382… |
 | `models/libspatial_cen_s1000` (C) | `libspatial_smolvla_lora_pooled_r200x250x5_bs64/cen-lora-s1000` | centralized | LIBERO-Spatial, all 10 (432 episodes) | 250,000 steps, seed 1000 | **not recorded**; your "lastcp" archive, assumed 250,000 | `lerobot/smolvla_base` | c6d434b0… |
 | (archive only) `Downloads/libspatial-t5_…_pooled_r100x50x5_bs64_cen-lora-s1000.tar.gz` | `libspatial-t5_smolvla_lora_pooled_r100x50x5_bs64/cen-lora-s1000` | centralized, task 5 only | LIBERO-Spatial task 5 (39 episodes) | 25,000 steps, seed 1000 | not recorded | `lerobot/smolvla_base` | — |
-| `repair/{all,language,vision,expert_proj,lang_expert_proj}` | (trained from F) | F + 5,000 pooled steps on some parts | LIBERO-Spatial | checkpoints 1,000 and 2,000 here (5,000 in the report) | — | — | — |
+| `repair/{all,language,vision,expert_proj,lang_expert_proj}` | (trained from F) | F + 5,000 pooled steps on some parts | LIBERO-Spatial | checkpoints 1,000 to 5,000, every 1,000 | — | — | — |
 | `part_swap/{screen,main}` | (evaluations only) | — | Spatial tasks 3, 4, 8 | — | — | — | — |
 | `vla_study/smoke/*` | (smoke tests, batch 8, 2–4 rounds) | both arms | LIBERO-Object, MT10 `reach-v3` | — | — | — | — |
 
 The local folders under `models/` hold only `pretrained_model/` (adapters, projections and
-normalizer statistics). None holds a round number, `rounds.csv`, or the partition manifest. So which
-tasks clients 3 and 4 hold is not recorded on the laptop. The federated `train_config.json` has
+normalizer statistics). None holds a round number, `rounds.csv`, or the partition manifest.
+
+I recomputed the partition with the study's code, from the saved settings (partition seed 1). It
+covers the same 432 episodes as the saved config. The run's own `manifest.json` on Boole was not read.
+
+| Client | Spatial tasks | Episodes |
+|---|---|---|
+| 0 | 4, 8 | 89 |
+| 1 | 0, 7 | 80 |
+| 2 | 1, 2 | 91 |
+| 3 | 5, 9 | 83 |
+| 4 | 3, 6 | 89 |
+
+The federated `train_config.json` has
 `save_client_models: true` and `save_freq_rounds: 20`. On Boole, client models should therefore
 exist for clients 0–4 at rounds 20, 40, …, 200, under
 `<run>/train/client_checkpoints/<round>/client_<id>/`. **Not verified.**
@@ -182,7 +203,7 @@ theirs every round (REPORT.md, issue 4).
 
 ## 5. Older runs from `noniid.sh`
 
-`noniid.sh` never went through `vla_study.py`. In every one of its 16 committed versions
+`noniid.sh` never went through `vla_study.py`. In every one of its 15 committed versions
 (e77c007a, 2026-08-21, to 981e6e33, 2026-11-08), it passed its own `POLICY_ARGS`:
 
 ```
@@ -221,14 +242,28 @@ It should be `null`.
   the `successes` list. The per-episode seed is not written either.
 - **Existing per-episode logging to reuse in Phase C:** `part_swap.py` (`StageRecorder`) already
   writes one JSON line per episode, keyed by initial state. Fields: reach, grasp, their steps,
-  minimum gripper–object distance, maximum lift, final distance, wrong object, steps. It differs
-  from what Phase C needs in three ways:
-  1. Its "final distance" uses the destination's geom position. LIBERO's `check_ontop` uses the two
-     **body origins**: `z_obj ≤ z_target`, contact, and horizontal distance < 0.03 m.
-  2. Its reach threshold is 8 cm, against 3 cm in the plan.
-  3. It has no gripper open/close events, no finger-contact loss and no timeout flag.
+  minimum gripper–object distance, maximum lift, final distance, wrong object, steps. Phase C should
+  extend this recorder. What it lacks or does differently:
+  1. Its reach threshold is 8 cm (or finger contact), against 3 cm in the plan. **3 cm does not work
+     for the bowl.** The distance is measured to the bowl's centre, but the bowl is grasped by its rim,
+     about 6 cm away. In `outputs/part_swap/main` (tasks 3, 4, 8), the gripper came within 3 cm in only
+     3 of 193 successful episodes (C 3/106, F 0/87). The medians were 5.0 and 5.2 cm, the maxima 6.7
+     and 6.6 cm. The delay test matches models on reach success, so this threshold has to be settled first.
+  2. It has no gripper open/close events, no loss of finger contact, no vertical offset, no final
+     contact or "on top" result, and no timeout flag.
+- **Its final distance is the one LIBERO checks.** For object targets, both use the horizontal
+  distance between body origins. LIBERO's `On(object, target)` then requires
+  `z_target ≤ z_object`, contact, and a distance below 0.03 m.
+- **The 3 cm rule does not apply to every suite.** It applies only when the target is an object:
 
-  Phase C should extend this recorder, not start a new one.
+| Suite | Goals under the 3 cm rule | Other goals |
+|---|---|---|
+| LIBERO-Spatial | 10 of 10 (`On(akita_black_bowl_1, plate_1)`) | — |
+| LIBERO-Object | 0 of 10 | 10 × `In(…, basket_1_contain_region)`: the object's origin inside a box |
+| LIBERO-Goal | 2 of 10 (bowl on plate, cream cheese on bowl) | 6 placements on or in a region, 1 `Open`, 1 `Turnon` |
+
+  So the tolerance curve at 1, 2, 3 and 5 cm is defined for Spatial, but needs another definition for
+  Object and most of Goal. This also matters for claim 4 (how general the result is).
 
 ## 7. Things that affect the next phases
 
