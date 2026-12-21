@@ -34,6 +34,19 @@ checkpoint already reaches in about 100%. The rule fixed in advance therefore sa
 6. **One training seed per arm.** The intervals cover the episodes, not differences between training runs.
 7. **Distances describe the moment LIBERO accepted a success**, with the bowl often still held.
 
+### Manual check of the labels
+
+30 pass 2 videos (16 of F200, 14 of C250000; 15 successes, 15 failures) were labelled by hand: `manual_check.csv`.
+All 30 automatic labels agree, 100% [89, 100]; among the 15 failures, 15/15 [80, 100].
+
+- Three hand labels described several failures in a row (episodes 5, 14, 15). By the rule "first failure in
+  time" they count as their first one; the original words are in the `notes` column. Episode 5, "struggle to
+  grasp then placed off target", was read as "missed grasp".
+- Only "missed grasp" (9) and "placed off target" (6) occurred. The other labels are untested.
+- The sheet showed the automatic label next to the empty column, so the hand labels may not be independent.
+- In this sample 7 of 8 federated failures start with a missed grasp, against 2 of 7 centralized ones. That
+  fits the grasping gap above, but it is a small sample; the counts over all episodes are not in here yet.
+
 ### What would decide it
 
 Centralized checkpoints from the first 25,000 steps (same seed and schedule), evaluated like pass 1. Then
