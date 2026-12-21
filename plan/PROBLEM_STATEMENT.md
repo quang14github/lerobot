@@ -30,11 +30,23 @@ All are recent preprints except FedVLA (ICCV 2025). Success in %, federated aver
 | [ForgeVLA](https://arxiv.org/abs/2605.07474) | 10 clients with 3 tasks each | Spatial 69 against 86, Goal 29 against 76 | Blames mixed-up vision-language features, not drifting clients |
 | [FedVLA](https://arxiv.org/abs/2508.02190) | Mixture of experts | Comparable to centralized | The first federated VLA method |
 
+**From your ICLR 2027 and NeurIPS 2026 reading lists.** Findings are quoted from your notes, not checked by me.
+I read papers A, B and C as: A = a private specialist, B = critical moments, C = a skill library. Correct me if not.
+
+| Paper | Finding | What it means for us |
+|---|---|---|
+| FedReCall | Client-specific LoRA directions are lost in averaging; they are stored and recalled | Closest to paper A's claim, outside robotics |
+| [FedStabLoRA](https://openreview.net/forum?id=4oYHhkEtbA) | Federated LoRA provably converges more slowly, more so with larger adapters | Theory for **delay**. Predicts a smaller gap at a lower rank |
+| PhaseLoRA; [PRISM: Precision Forcing](https://openreview.net/forum?id=HutWB3IC6c) | Treat grasping and other decisive moments specially; large gains, not federated | Paper B's idea exists in the centralized setting |
+| [RoboFL](https://openreview.net/forum?id=TnEbK1fFpq); PRISM: Primitive Routing | Libraries of adapters with a router | Paper C's idea is partly taken. RoboFL is federated but does not measure precision |
+| [Train Together or Merge Later?](https://openreview.net/forum?id=3lIZSoGERt) | Models fail to merge mainly when their action normalization and projections differ | Reconsider placing the specialist in the projections |
+| SimVLA | Training settings can explain most of a gap | Match schedules (checked below) |
+
 **Consequences**
 
 - "FedAvg hurts small VLAs" and "keep part of the model private" are **not new**. A specialist must be compared
-  with Co-VLA and with a private action head.
-- **What I did not find:** a test of delay against damage at matched progress, or of *which stage of the
+  with Co-VLA, a private action head and FedReCall.
+- **What neither my search nor your lists show:** a test of delay against damage at matched progress, or of *which stage of the
   movement* is lost in the averaging step itself. The empirical study does report stages, but only for π0.5 on
   a simulated copy of its real robots, and at the end of training.
 - What could still be new in a specialist: it is small, and the shared model stays complete and usable.
@@ -46,6 +58,11 @@ All are recent preprints except FedVLA (ICCV 2025). Success in %, federated aver
 | **1. Delay:** federated training makes slower progress | At the same reach, grasping is equal | F200 looks like centralized at 10% of the budget, but that is weak evidence |
 | **2. Averaging removes skills:** clients pull in different directions | A client grasps better on its own tasks just before averaging than the shared model does just after | Unclear: client 4 on task 6, 45/50 against 39/50; client 3 on task 5, 4/50 against 6/50. The learning rate was near its minimum there |
 | **3. LoRA error:** A and B are averaged separately | The error is large compared with the differences between clients | **Unlikely late in training:** 0.2% of the difference between clients 3 and 4. Earlier rounds not checked |
+
+**Ruled out as simple causes** (checked in the code and in the laptop's copies of the final models): clients do not
+normalize differently, since the shared model, clients 3 and 4 and the centralized model have identical action
+and state statistics. The learning-rate schedules have the same shape and range. One difference remains: each
+client restarts its optimizer every round, the centralized run never does.
 
 ## The smallest experiments, cheapest first
 
@@ -66,7 +83,8 @@ All are recent preprints except FedVLA (ICCV 2025). Success in %, federated aver
 ## Decisions for you
 
 1. **[you] Which contribution?** *Understanding* (what averaging removes, when and why) or *method* (the
-   specialist). My advice: understanding first. The method then follows from it, or is dropped.
+   specialist). My advice: understanding first. Each of A, B and C now has a close competitor, while the
+   diagnosis (which stage averaging removes, and whether it is delay) still looks open. The method follows from it.
 2. **[you] What should the result be?** One shared model for everyone, or a good model for each client? A specialist
    only helps the second.
 3. **[you] Which model?** If π0.5 has no gap, the paper is about small models. That is a fair scope, but say so.
@@ -74,4 +92,4 @@ All are recent preprints except FedVLA (ICCV 2025). Success in %, federated aver
 ## Limits of this review
 
 A quick search, not a full survey. I read the setup and results of the first two papers, and only abstracts and result
-tables of the others. The numbers come from their web versions; check them in the PDFs before citing.
+tables of the others in the first table. Papers in the second table come from your notes only. The numbers come from their web versions; check them in the PDFs before citing.
