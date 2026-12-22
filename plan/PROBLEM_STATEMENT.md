@@ -108,6 +108,14 @@ pilot, not a final number.
    only helps the second.
 3. **[you] Which model?** If π0.5 has no gap, the paper is about small models. That is a fair scope, but say so.
 
+### Decided about logging (2026-12-22)
+
+- **Velocity spikes at contact and fixed-horizon success: dropped.** They are not logged and will not be added.
+  The reading lists suggested them against simulator artefacts and against stop-at-success evaluation.
+- **Critical-interval annotations: wait until the next phase.** They need the training demonstrations, which
+  are on Boole (35 GB with images) and not on the laptop.
+- Already logged for every episode: gripper events, lift height, and contact (`episode_log.py`).
+
 ## Limits of this review
 
 A quick search, not a full survey. I read the setup and results of the first two papers, and only abstracts and result
