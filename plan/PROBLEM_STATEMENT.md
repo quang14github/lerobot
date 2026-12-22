@@ -1,5 +1,7 @@
 # Problem statement (draft, 2026-12-21)
 
+**Decided 2026-12-21: the first paper is about understanding, not about the specialist method.**
+
 *Drafted by Claude for you to correct. Lines marked **[you]** are decisions only you can make.*
 
 ## The question
@@ -68,10 +70,28 @@ client restarts its optimizer every round, the centralized run never does.
 
 1. **Free, existing data.** (a) Success per task in pass 2: is the gap spread out, or in one or two tasks such as
    task 5 ("on the ramekin")? (b) Explanation 3 at all ten saved rounds.
-2. **About 3 hours on the CPU nodes, no training.** Run the saved client models of rounds 60 and 100 on their own
-   two tasks (400 episodes) and compare them with the shared model of the same round, which pass 1 already
-   evaluated on the same starting states. *This tells whether there is any lost skill for a private part to keep.*
+2. **3 to 5 hours on the CPU nodes, no training: the client test.** Run the saved client models of rounds 60 and
+   100 on their own two tasks (400 episodes) and compare them with the shared model of the same round, which pass 1
+   already evaluated on the same starting states. Details below.
 3. **GPU, needs approval.** The short centralized run with early checkpoints. *This separates delay from damage.*
+
+### The client test, written down before any result
+
+**Question.** On a client's own tasks, how much does its model lose at the moment it is averaged, and at which stage?
+
+**Expectation.** The client is clearly better, mostly at grasping, because it has just practised only these two
+tasks. Reaching should hardly change, because all clients share it. That is a guess, not a finding.
+
+| Client minus shared, success on own tasks | Reading | What we do next |
+|---|---|---|
+| Whole 95% interval below +10 points | Averaging removes little | Clients learn too little per round. Drop the specialist, study the slow learning |
+| Whole interval above 0, and not the case above | Averaging removes a skill | Look at which stage, then run the short centralized run (3 below) |
+| Neither | Inconclusive | Extend to 50 episodes per task |
+
+**What it cannot show.** A loss does not mean damage. If their updates are unrelated, averaging five clients keeps
+roughly a fifth of what each one learned, and repeated every round that looks like *slow* learning too. So this
+test locates the loss; only the centralized run separates delay from damage. With 20 episodes per task it is a
+pilot, not a final number.
 
 ## When to stop or change direction
 
@@ -82,9 +102,8 @@ client restarts its optimizer every round, the centralized run never does.
 
 ## Decisions for you
 
-1. **[you] Which contribution?** *Understanding* (what averaging removes, when and why) or *method* (the
-   specialist). My advice: understanding first. Each of A, B and C now has a close competitor, while the
-   diagnosis (which stage averaging removes, and whether it is delay) still looks open. The method follows from it.
+1. **Which contribution? Decided: understanding first.** Each of A, B and C has a close competitor, while the
+   diagnosis (which stage averaging removes, and whether it is delay) still looks open.
 2. **[you] What should the result be?** One shared model for everyone, or a good model for each client? A specialist
    only helps the second.
 3. **[you] Which model?** If π0.5 has no gap, the paper is about small models. That is a fair scope, but say so.

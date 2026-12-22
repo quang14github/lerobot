@@ -105,19 +105,27 @@ def run(args: argparse.Namespace) -> int:
     for arm, train in trains.items():
         if not (train / "checkpoints").is_dir():
             raise SystemExit(f"{arm}: no checkpoints folder in {train}")
-    index, count = map(int, args.shard.split("/"))
-    if not 0 <= index < count:
-        raise SystemExit("--shard I/N needs 0 <= I < N")
     out = Path(args.out).resolve()
     settings = {"fed": str(trains["F"]), "cen": str(trains["C"]), "suite": SUITE, "seed": SEED}
     settings |= {"n_episodes": args.n_episodes, "device": args.device}
     check_settings(out, {**settings, "renderer": machine()["renderer"]})
 
-    pieces = [(arm, n, task) for arm, n in wanted for task in range(N_TASKS)]
+    pieces = [
+        (f"{arm}{n}", trains[arm] / "checkpoints" / f"{n:06d}" / "pretrained_model", task)
+        for arm, n in wanted
+        for task in range(N_TASKS)
+    ]
+    return evaluate(pieces, out, args)
+
+
+def evaluate(pieces: list[tuple[str, Path, int]], out: Path, args: argparse.Namespace) -> int:
+    """Evaluate this shard's (name, checkpoint, task) pieces that have no finished folder yet."""
+    index, count = map(int, args.shard.split("/"))
+    if not 0 <= index < count:
+        raise SystemExit("--shard I/N needs 0 <= I < N")
     done = failed = waiting = 0
-    for arm, n, task in pieces[index::count]:
-        final = out / f"{arm}{n}" / f"task_{task}"
-        checkpoint = trains[arm] / "checkpoints" / f"{n:06d}" / "pretrained_model"
+    for name, checkpoint, task in pieces[index::count]:
+        final = out / name / f"task_{task}"
         if final.exists():
             done += 1
             continue
@@ -141,7 +149,7 @@ def run(args: argparse.Namespace) -> int:
         elif code:
             failed += 1
         result = "ok" if code == 0 else f"FAILED (exit {code}), see {part / 'eval.log'}"
-        print(f"{arm}{n} task {task}: {result}, {(time.time() - start) / 60:.1f} min", flush=True)
+        print(f"{name} task {task}: {result}, {(time.time() - start) / 60:.1f} min", flush=True)
         if failed >= 3 and not done:
             raise SystemExit("The first 3 pieces all failed, stopping.")
     print(f"shard {args.shard}: {done} finished, {failed} failed, {waiting} without a checkpoint yet")

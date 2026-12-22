@@ -12,9 +12,10 @@
 #
 #   sbatch plan/slurm/delay_test.sbatch                                           pass 1
 #   PASS=2 ONLY="F200 C75000 C100000" sbatch plan/slurm/delay_test.sbatch         pass 2
+#   PASS=clients sbatch plan/slurm/delay_test.sbatch                              client test (client_test.py)
 #
 # Submit the same command again after a failure, the time limit, or when new checkpoints exist: finished
-# work is skipped. Results: outputs/precision_study/delay_test/pass1 and pass2 of this checkout.
+# work is skipped. Results: outputs/precision_study/delay_test/{pass1,pass2,clients} of this checkout.
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}" || exit 1
 STUDIES="${STUDIES:-$HOME/dev/lerobot/outputs/vla_study/studies}"
@@ -23,14 +24,21 @@ CEN="${CEN:-$STUDIES/libspatial_smolvla_lora_pooled_r200x250x5_bs64_clients/cen-
 MESA="${MESA:-$HOME/mesa-osmesa}/lib/libOSMesa.so.8"
 OUT="${OUT:-outputs/precision_study/delay_test}"
 PASS="${PASS:-1}"
+script=delay_test.py
 case "$PASS" in
   1) args=(--out "$OUT/pass1" --n-episodes "${EPISODES:-20}") ;;
   2)
     [ -n "$ONLY" ] || { echo "PASS=2 needs ONLY, e.g. ONLY=\"F200 C75000 C100000\""; exit 1; }
     args=(--out "$OUT/pass2" --n-episodes "${EPISODES:-50}" --videos)
     ;;
-  *) echo "PASS must be 1 or 2"; exit 1 ;;
+  clients)
+    [ -z "$ONLY" ] || { echo "PASS=clients takes ROUNDS, not ONLY"; exit 1; }
+    script=client_test.py
+    args=(--out "$OUT/clients" --n-episodes "${EPISODES:-20}" --rounds ${ROUNDS:-60 100})
+    ;;
+  *) echo "PASS must be 1, 2 or clients"; exit 1 ;;
 esac
+[ "$script" = delay_test.py ] && args+=(--cen "$CEN")
 [ -n "$ONLY" ] && args+=(--only $ONLY)
 [ -f plan/slurm/delay_test.sbatch ] || { echo "Submit this from the repository root."; exit 1; }
 [ -f "$MESA" ] || { echo "$MESA is missing, see cpu_smoke.sbatch"; exit 1; }
@@ -47,13 +55,16 @@ export OMP_NUM_THREADS=$threads LP_NUM_THREADS=$threads
 job="${SLURM_ARRAY_TASK_ID:-0}"
 jobs="${SLURM_ARRAY_TASK_COUNT:-1}"
 echo "pass $PASS, node $(hostname -s), job $((job + 1)) of $jobs, $threads threads each, commit $(git rev-parse --short HEAD)"
+code=0
+if [ "$script" = client_test.py ] && [ "$job" = 0 ]; then # no simulator, a few minutes: are the saved clients what we think?
+  python -u examples/federated/vla_study/client_test.py weights --fed "$FED" || code=1
+fi
 export LD_PRELOAD="$MESA"
 pids=()
 for half in 0 1; do
-  python -u examples/federated/vla_study/delay_test.py run --fed "$FED" --cen "$CEN" "${args[@]}" \
+  python -u examples/federated/vla_study/"$script" run --fed "$FED" "${args[@]}" \
     --shard "$((2 * job + half))/$((2 * jobs))" &
   pids+=($!)
 done
-code=0
 for pid in "${pids[@]}"; do wait "$pid" || code=1; done
 exit $code
