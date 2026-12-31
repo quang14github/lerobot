@@ -93,6 +93,30 @@ roughly a fifth of what each one learned, and repeated every round that looks li
 test locates the loss; only the centralized run separates delay from damage. With 20 episodes per task it is a
 pilot, not a final number.
 
+### The short centralized run, written down before any result
+
+**Question.** When both models reach equally often, does the federated one still grasp and place worse?
+
+**Run.** The first 25,000 steps of the centralized run again: same data, seed and settings, and the same
+learning-rate schedule (stretched over 250,000 steps, then stopped early). It saves every 500 steps.
+
+**Comparison.** Pass 1 has F60, F80 and F100 at 89%, 94% and 96% reach. For each, take the two neighbouring saved
+centralized checkpoints between which reach first passes that level, evaluated on the same starting states. The
+measure and the rule are the delay test's own: success given reach, "damage" if the whole 95% interval is below 0,
+"delay" if it stays above -10 points, otherwise inconclusive. Grasp given reach is reported next to it.
+
+| Result for F60, F80 and F100 | Reading | What we do next |
+|---|---|---|
+| Damage in all three | Federated is worse at the same stage | Client test to locate it, then a 400-round run and more seeds |
+| Delay in all three | Federated is only behind | Study what makes it slow. The precision story does not hold |
+| Mixed or inconclusive | 20 episodes per task are too few | 50 episodes per task on the matched checkpoints |
+
+**Check first.** The new checkpoint 25,000 should score like the old one (148/200 in pass 1). If it does not, the
+runs are not the same and the comparison is off.
+
+**What it cannot show.** One seed per arm. Equal reach is not equal learning rate: the centralized run is still
+warming up during its first 7,500 steps. And "damage" would not yet say that averaging is the cause.
+
 ## When to stop or change direction
 
 - **Clients are not better than the shared model on their own tasks:** a private specialist has nothing to

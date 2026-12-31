@@ -13,9 +13,10 @@
 #   sbatch plan/slurm/delay_test.sbatch                                           pass 1
 #   PASS=2 ONLY="F200 C75000 C100000" sbatch plan/slurm/delay_test.sbatch         pass 2
 #   PASS=clients sbatch plan/slurm/delay_test.sbatch                              client test (client_test.py)
+#   PASS=early sbatch plan/slurm/delay_test.sbatch         after early_centralized.sbatch; STEPS="500 1000" adds more
 #
 # Submit the same command again after a failure, the time limit, or when new checkpoints exist: finished
-# work is skipped. Results: outputs/precision_study/delay_test/{pass1,pass2,clients} of this checkout.
+# work is skipped. Results: outputs/precision_study/delay_test/{pass1,pass2,clients,early} of this checkout.
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}" || exit 1
 STUDIES="${STUDIES:-$HOME/dev/lerobot/outputs/vla_study/studies}"
@@ -36,9 +37,18 @@ case "$PASS" in
     script=client_test.py
     args=(--out "$OUT/clients" --n-episodes "${EPISODES:-20}" --rounds ${ROUNDS:-60 100})
     ;;
-  *) echo "PASS must be 1, 2 or clients"; exit 1 ;;
+  early)
+    [ -z "$ONLY" ] || { echo "PASS=early takes STEPS, not ONLY"; exit 1; }
+    script=early_centralized.py
+    EARLY="${EARLY:-$PWD/outputs/vla_study/studies/libspatial_smolvla_lora_pooled_r200x250x5_bs64_early/cen-lora-s1000/train}"
+    args=(--train "$EARLY" --out "$OUT/early" --n-episodes "${EPISODES:-20}")
+    args+=(--steps ${STEPS:-2500 5000 7500 10000 15000 20000 25000})
+    ;;
+  *) echo "PASS must be 1, 2, clients or early"; exit 1 ;;
 esac
-[ "$script" = delay_test.py ] && args+=(--cen "$CEN")
+command=(run --fed "$FED")
+[ "$script" = delay_test.py ] && command+=(--cen "$CEN")
+[ "$script" = early_centralized.py ] && command=(eval)
 [ -n "$ONLY" ] && args+=(--only $ONLY)
 [ -f plan/slurm/delay_test.sbatch ] || { echo "Submit this from the repository root."; exit 1; }
 [ -f "$MESA" ] || { echo "$MESA is missing, see cpu_smoke.sbatch"; exit 1; }
@@ -62,7 +72,7 @@ fi
 export LD_PRELOAD="$MESA"
 pids=()
 for half in 0 1; do
-  python -u examples/federated/vla_study/"$script" run --fed "$FED" "${args[@]}" \
+  python -u examples/federated/vla_study/"$script" "${command[@]}" "${args[@]}" \
     --shard "$((2 * job + half))/$((2 * jobs))" &
   pids+=($!)
 done
