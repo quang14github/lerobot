@@ -203,6 +203,22 @@ def judged(folder: Path) -> dict[tuple, dict]:
     return out
 
 
+def comparable(a: Path, b: Path, keys: tuple[str, ...]) -> list[str]:
+    """Refuse to compare folders evaluated with other settings; return warnings about different machines."""
+    old, new = (json.loads((f / "settings.json").read_text()) for f in (a, b))
+    if clash := {k: (old.get(k), new.get(k)) for k in keys if old.get(k) != new.get(k)}:
+        raise SystemExit(f"{a} and {b} were evaluated differently: {clash}")
+    cpus = {
+        json.loads(f.read_text())["cpu"]
+        for folder in (a, b)
+        for f in folder.glob("*/task_*/machine.json")
+        if f.parent.name[5:].isdigit()
+    }
+    if len(cpus) < 2:
+        return []
+    return [f"**Warning:** different processors were used, which can change outcomes: {sorted(cpus)}\n"]
+
+
 def counts(episodes: list[dict], metric: str) -> tuple[int, int]:
     """Numerator and denominator of one of METRICS."""
     top, given = METRICS[metric]
@@ -274,9 +290,9 @@ def _plot(data: dict[str, dict], path: Path) -> None:
             y = [value(list(data[p].values()), metric) for p in mine]
             ax.plot(x, y, "-o", color=color, label=name, alpha=0.85, markersize=5)
             for p, a, b in zip(mine, x, y, strict=True):
-                r = int(p[1:]) // (STEPS_PER_ROUND if arm == "C" else 1)
+                r = int(p[1:]) / (STEPS_PER_ROUND if arm == "C" else 1)
                 ax.annotate(
-                    str(r), (a, b), textcoords="offset points", xytext=(4, 4), fontsize=7, color=color
+                    f"{r:g}", (a, b), textcoords="offset points", xytext=(4, 4), fontsize=7, color=color
                 )
         ax.set(xlabel="reach success, %", ylabel=unit, title=titles.get(metric, metric))
         ax.grid(alpha=0.25)

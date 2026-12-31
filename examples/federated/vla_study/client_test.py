@@ -138,24 +138,6 @@ def reading(low: float, high: float) -> str:
     return "inconclusive"
 
 
-def comparable(clients: Path, shared: Path) -> list[str]:
-    """Refuse to compare different runs or settings; return warnings about different machines."""
-    a, b = (json.loads((f / "settings.json").read_text()) for f in (clients, shared))
-    if clash := {
-        k: (a[k], b.get(k)) for k in ("fed", "suite", "seed", "device", "renderer") if a[k] != b.get(k)
-    }:
-        raise SystemExit(f"the clients and the shared model were evaluated differently: {clash}")
-    cpus = {
-        json.loads(f.read_text())["cpu"]
-        for folder in (clients, shared)
-        for f in folder.glob("F*/task_*/machine.json")
-        if f.parent.name[5:].isdigit()
-    }
-    if len(cpus) < 2:
-        return []
-    return [f"**Warning:** different processors were used, which can change outcomes: {sorted(cpus)}\n"]
-
-
 def report(args: argparse.Namespace) -> int:
     root, shared_root, md = Path(args.clients), Path(args.shared), Path(args.md)
     text = [
@@ -163,7 +145,7 @@ def report(args: argparse.Namespace) -> int:
         "Each client's model just before averaging against the shared model just after, on the client's own tasks "
         "and shared starting states. Rates are counts, percentages and 95% Wilson intervals. Differences are client "
         "minus shared. Their intervals cover the episodes only, not other tasks, clients or training seeds.\n",
-        *comparable(root, shared_root),
+        *dt.comparable(root, shared_root, ("fed", "suite", "seed", "device", "renderer")),
     ]
     found = [
         (int(m[1]), int(m[2]), d)

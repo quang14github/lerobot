@@ -25,10 +25,14 @@ import pytest
 
 STUDY_DIR = Path(__file__).resolve().parents[2] / "examples" / "federated" / "vla_study"
 sys.path.insert(0, str(STUDY_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import delay_test as dt  # noqa: E402
 import early_centralized as ec  # noqa: E402
+import episode_report as er  # noqa: E402
 import grid  # noqa: E402
 import study  # noqa: E402
+from test_episode_report import TARGET_X, episode, write_run  # noqa: E402
 
 CONFIG = {"steps": 250_000, "seed": 1000, "save_freq": 25_000, "output_dir": "old", "policy": {"lr": 1e-4}}
 
@@ -120,3 +124,54 @@ def test_evaluation_refuses_steps_that_were_not_saved(tmp_path):
     args = Namespace(train=tmp_path, out=tmp_path / "out", steps=[2500, 2600])
     with pytest.raises(SystemExit, match="2600"):
         ec.evaluate(args)
+
+
+def test_neighbours_are_where_reach_first_gets_there():
+    reach = {2500: 10.0, 5000: 80.0, 7500: 95.0, 10000: 90.0, 12500: 99.0}
+    assert ec.neighbours(89.0, reach) == (5000, 7500)
+    assert ec.neighbours(80.0, reach) == (2500, 5000)
+    assert ec.neighbours(5.0, reach) is None and ec.neighbours(99.5, reach) is None
+    assert ec.more_steps(5000, 7500) == "5500 6000 6500 7000"
+    assert ec.more_steps(5000, 5500) == ""
+
+
+def test_a_round_needs_both_neighbours_to_agree():
+    damage, delay = dt.reading(-20, -2), dt.reading(-5, 5)
+    assert ec.verdict([damage, damage]) == "damage" and ec.verdict([delay, delay]) == "delay"
+    assert ec.verdict([damage, delay]) == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    ("good_fed", "last", "expected"),
+    [(2, "E5000", "damage"), (14, "E5000", "delay"), (2, "E7000", "damage (provisional")],
+)
+def test_report(tmp_path, good_fed, last, expected):
+    instruction = json.loads(er.TASK_TYPES.read_text())["libero_spatial"]["0"]["instruction"]
+
+    def write(folder, reached, good):
+        """100 episodes: the first `good` succeed, `reached` reach, the rest stay away."""
+        near = episode(end_x=TARGET_X - 0.045)
+        away = episode(held=None, closed=None, closest=0.2, on_target=False)
+        episodes = [episode(success=True) if i < good else near if i < reached else away for i in range(100)]
+        write_run(folder / "task_0", instruction, episodes)
+        (folder / "task_0" / "machine.json").write_text('{"cpu": "x"}')
+
+    early, pass1 = tmp_path / "early", tmp_path / "pass1"
+    for name, reached, good in (("E4500", 60, 9), (last, 98, 14), ("E25000", 100, 74)):
+        write(early / name, reached, good)
+    for name, reached in (("F60", 89), ("F80", 94), ("F100", 96)):
+        write(pass1 / name, reached, good_fed)
+    write(pass1 / "C25000", 100, 74)
+    for folder in (early, pass1):
+        (folder / "settings.json").write_text(
+            '{"suite": "libero_spatial", "seed": 1000, "device": "cpu", "renderer": "osmesa"}'
+        )
+    args = Namespace(early=early, pass1=pass1, md=tmp_path / "early.md")
+    assert ec.report(args) == 0
+    text = args.md.read_text()
+    assert "No clear difference in success" in text and "not valid" not in text
+    assert f"{last} (98.0%)" in text and f"- F60: **{expected.split()[0]}**" in text
+    assert f"all three rounds together: **{expected}" in text
+    assert ("provisional" in text) == (last == "E7000")
+    assert ('STEPS="5000 5500 6000 6500"' in text) == (last == "E7000")
+    assert (tmp_path / "early_curves.png").stat().st_size > 10_000

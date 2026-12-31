@@ -103,7 +103,8 @@ learning-rate schedule (stretched over 250,000 steps, then stopped early). It sa
 **Comparison.** Pass 1 has F60, F80 and F100 at 89%, 94% and 96% reach. For each, take the two neighbouring saved
 centralized checkpoints between which reach first passes that level, evaluated on the same starting states. The
 measure and the rule are the delay test's own: success given reach, "damage" if the whole 95% interval is below 0,
-"delay" if it stays above -10 points, otherwise inconclusive. Grasp given reach is reported next to it.
+"delay" if it stays above -10 points, otherwise inconclusive. A round counts as damage or delay only if both
+neighbours say so, and only once they are at most 1,000 steps apart. Grasp given reach is reported next to it. (`early_centralized.py report` applies this.)
 
 | Result for F60, F80 and F100 | Reading | What we do next |
 |---|---|---|
