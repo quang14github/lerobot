@@ -118,6 +118,17 @@ runs are not the same and the comparison is off.
 **What it cannot show.** One seed per arm. Equal reach is not equal learning rate: the centralized run is still
 warming up during its first 7,500 steps. And "damage" would not yet say that averaging is the cause.
 
+### More training seeds (2000 and 3000), written down before any result
+
+**Question.** Is the gap of 9 points between F200 and C250000 larger than the difference between training runs?
+
+**Runs.** Both arms in full, with everything else as in seed 1000 (`plan/slurm/seeds.sbatch`). The split of tasks
+over clients stays the same, so another split is *not* tested. About 105 GPU-hours per run, 420 for all four.
+
+**Evaluation.** F200 and C250000 of every seed, 50 episodes per task, same starting states. Report each seed's gap.
+If all three gaps have the same sign and similar size, the gap is not one lucky run. With three seeds this is
+still weak evidence about the average gap, so give the three numbers, not only their mean.
+
 ## When to stop or change direction
 
 - **Clients are not better than the shared model on their own tasks:** a private specialist has nothing to
